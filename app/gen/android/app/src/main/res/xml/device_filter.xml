@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HP DeskJet 2300 series (Ink Advantage 2335): VID 0x03F0, PID 0x3654 in decimal.
+     Plugging the printer in offers to open ValPrinter; "always open" also grants USB access. -->
+<resources>
+    <usb-device vendor-id="1008" product-id="13908" />
+</resources>

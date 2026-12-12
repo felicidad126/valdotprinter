@@ -1,0 +1,102 @@
+# ValPrinter
+
+App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (seri DeskJet 2300) lewat kabel USB, ditulis dalam Rust.
+
+- **Fase 1** (repo ini sekarang): app native [Tauri 2](https://v2.tauri.app) untuk laptop Windows dan tablet Android/Huawei (MatePad 11.5, HarmonyOS 4.2). Dibagikan lewat GitHub Releases, tanpa Play Store.
+- **Fase 2**: ValPrinter Hub, container di laptop ZimaOS yang menyala 24/7, untuk device yang tidak bisa memakai kabel USB langsung (iPhone, iPad, HarmonyOS NEXT).
+
+## Status
+
+Scaffold awal. Belum ada bagian yang diuji ke printer sungguhan.
+
+| Bagian | Windows | Android |
+| --- | --- | --- |
+| Status printer | Cari antrean HP di spooler dan scanner di WIA | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
+| Cetak | Kirim job RAW ke antrean printer sudah ditulis; menunggu encoder raster PCL3 GUI (M1) | Kirim lewat `nusb` sudah ditulis; menunggu encoder (M1) |
+| Scan | WIA lewat driver scan HP sudah ditulis | LEDM lewat USB (M2) |
+| Copy | Scan lalu cetak (M1) | M2 |
+| Update | Plugin updater Tauri dari GitHub Releases | Cek `latest.json`, tawarkan APK baru (M4) |
+
+Di `valprinter-core`, framing job PCL3 GUI dan pembuat request LEDM sudah ditulis dan dites, mengikuti sumber HPLIP. Raster encoder (Ernie filter, mode 10 dan mode 9) adalah pekerjaan M1.
+
+## Struktur
+
+```
+valdotprinter/
+├─ crates/
+│  ├─ valprinter-core/               # model job, encoder PCL3 GUI, klien LEDM; tanpa I/O, bisa ke wasm
+│  ├─ valprinter-usb/                # transport USB di atas nusb (Android lewat fd, Linux, WinUSB cadangan)
+│  ├─ valprinter-win/                # Windows: spooler RAW untuk cetak, WIA untuk scan
+│  ├─ valprinter-ui/                 # UI Leptos (CSR), dibangun Trunk ke /dist
+│  └─ tauri-plugin-valprinter-usb/   # plugin Tauri: izin USB dan file descriptor dari Android (Kotlin)
+├─ app/                              # proyek Tauri 2
+│  ├─ src/                           # command yang dipanggil UI, backend per platform
+│  ├─ gen/android/                   # proyek Android (filter USB 03f0:3654, signing rilis)
+│  ├─ windows/hooks.nsh              # hook installer NSIS
+│  └─ tauri.conf.json
+├─ .github/workflows/                # CI dan rilis ke GitHub Releases
+├─ deploy/zimaos/                    # Fase 2
+└─ docs/RELEASING.md
+```
+
+## Menyiapkan lingkungan
+
+Semua platform:
+
+- Rust stable. `rust-toolchain.toml` memasang target `wasm32-unknown-unknown` otomatis.
+- Node.js LTS, untuk Tauri CLI.
+- Trunk: `cargo install trunk --locked`.
+
+Windows: Microsoft C++ Build Tools dan WebView2 (Windows 11 sudah punya). Lihat [prasyarat Tauri](https://v2.tauri.app/start/prerequisites/).
+
+Android: JDK 21, Android SDK (platform 37), NDK 29, dan target Rust `aarch64-linux-android`. Set `ANDROID_HOME` dan `NDK_HOME`.
+
+## Perintah
+
+```bash
+npm install
+```
+
+Jalankan app di laptop Windows dengan hot reload:
+
+```bash
+npm run dev
+```
+
+Jalankan di tablet yang tersambung lewat `adb`:
+
+```bash
+npm run android:dev
+```
+
+Build APK arm64:
+
+```bash
+npm run android:build
+```
+
+Tes logika printer:
+
+```bash
+cargo test -p valprinter-core -p valprinter-usb
+```
+
+Lihat UI saja di browser (mode pratinjau, tanpa printer):
+
+```bash
+trunk serve
+```
+
+## Memasang
+
+**Windows.** Unduh `ValPrinter_<versi>_x64-setup.exe` dari [Releases](https://github.com/felicidad126/valdotprinter/releases). Installer Fase 1 belum bertanda tangan, jadi SmartScreen memperingatkan: pilih **More info**, lalu **Run anyway**. Jika Smart App Control aktif di Windows 11, installer diblokir; cek statusnya di Windows Security.
+
+**Android / Huawei.** Unduh APK dari Releases, izinkan instalasi dari sumber ini, lalu pasang. Di HarmonyOS 4.2, matikan Pure Mode (Enhanced Protection) jika APK ditolak. Colok printer ke port USB-C lewat kabel atau adaptor OTG; Android menawarkan membuka ValPrinter. Centang "Selalu buka" agar izin USB tidak ditanya lagi.
+
+## Rilis
+
+Lihat [docs/RELEASING.md](docs/RELEASING.md): kunci updater, keystore APK, dan cara membuat rilis dari tag.
+
+## Lisensi
+
+Lisensi proyek belum dipilih. Bagian yang mengikuti HPLIP tercatat di [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -1,0 +1,26 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Frontend (Trunk output) and Node
+/dist/
+node_modules/
+
+# Tauri
+/app/gen/schemas/
+/app/gen/android/**/build/
+/app/gen/android/.gradle/
+/app/gen/android/local.properties
+/app/gen/android/keystore.properties
+*.jks
+*.keystore
+
+# Updater signing keys never belong in git
+*.key
+*.key.pub
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

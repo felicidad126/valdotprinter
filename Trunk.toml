@@ -1,0 +1,12 @@
+# Trunk builds the Leptos UI (crates/valprinter-ui) to /dist, which Tauri bundles.
+[build]
+target = "crates/valprinter-ui/index.html"
+dist = "dist"
+
+[watch]
+watch = ["crates/valprinter-ui", "crates/valprinter-core"]
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 1420
+open = false

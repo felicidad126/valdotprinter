@@ -1,0 +1,16 @@
+{
+  "name": "valprinter",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ValPrinter: print, scan, and copy on an HP DeskJet Ink Advantage 2335 over USB",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "android:dev": "tauri android dev",
+    "android:build": "tauri android build --apk --target aarch64"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The printer is plugged into the tablet's USB-C port (OTG). -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="true" />
+</manifest>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <rect width="1024" height="1024" rx="224" fill="#0a6e8a"/>
+  <!-- paper sheet -->
+  <rect x="312" y="176" width="400" height="300" rx="28" fill="#ffffff"/>
+  <!-- printer body -->
+  <rect x="176" y="400" width="672" height="320" rx="72" fill="#e2f1f5"/>
+  <rect x="312" y="620" width="400" height="228" rx="28" fill="#ffffff"/>
+  <circle cx="732" cy="500" r="26" fill="#1a6b43"/>
+  <!-- V on the output sheet -->
+  <path d="M412 662 L512 812 L612 662" fill="none" stroke="#0a6e8a" stroke-width="56" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
