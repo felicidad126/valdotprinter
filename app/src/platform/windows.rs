@@ -32,11 +32,11 @@ pub fn print_test_page(_app: &AppHandle, settings: &PrintSettings) -> Result<Job
     let queue = valprinter_win::find_deskjet_queue()
         .map_err(|e| e.to_string())?
         .ok_or(NO_QUEUE)?;
-    let data = jobs::test_page(settings)?;
-    let sent = valprinter_win::send_raw(&queue.name, "ValPrinter - halaman uji", &data)
+    let job = jobs::test_page(settings)?;
+    let sent = valprinter_win::send_raw(&queue.name, "ValPrinter - halaman uji", &job.data)
         .map_err(|e| e.to_string())?;
     Ok(JobOutcome {
-        pages: 1,
+        pages: job.pages,
         bytes_sent: sent,
     })
 }
@@ -57,7 +57,8 @@ pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, Str
 }
 
 pub fn copy(_app: &AppHandle, _settings: &CopySettings) -> Result<JobOutcome, String> {
-    // Copy = scan (WIA) + print (PCL3 GUI); waits for the raster encoder.
+    // Copy = scan (WIA) + print (PCL3 GUI). The encoder is ready; what is left is reading
+    // the scanned image back and fitting it to the printable area.
     Err(valprinter_core::Error::NotImplemented {
         feature: "Copy",
         milestone: "M1",

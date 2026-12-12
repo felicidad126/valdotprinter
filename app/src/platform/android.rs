@@ -41,7 +41,7 @@ pub fn request_usb_permission(app: &AppHandle) -> Result<bool, String> {
 }
 
 pub fn print_test_page(app: &AppHandle, settings: &PrintSettings) -> Result<JobOutcome, String> {
-    let data = jobs::test_page(settings)?;
+    let job = jobs::test_page(settings)?;
     let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
     let usb = app.usb_host();
     let fd = usb
@@ -50,13 +50,13 @@ pub fn print_test_page(app: &AppHandle, settings: &PrintSettings) -> Result<JobO
     let result = (|| {
         let printer = Printer::from_fd(fd).map_err(|e| e.to_string())?;
         let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
-        channel.send(&data).map_err(|e| e.to_string())
+        channel.send(&job.data).map_err(|e| e.to_string())
     })();
     let _ = usb.close(&device.device_name);
     result?;
     Ok(JobOutcome {
-        pages: 1,
-        bytes_sent: data.len() as u64,
+        pages: job.pages,
+        bytes_sent: job.data.len() as u64,
     })
 }
 

@@ -11,5 +11,6 @@ pub mod job;
 pub mod ledm;
 pub mod media;
 pub mod pcl3gui;
+pub mod testpage;
 
 pub use error::{Error, Result};

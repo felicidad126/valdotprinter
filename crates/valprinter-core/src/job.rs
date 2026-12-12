@@ -24,12 +24,12 @@ pub enum PrintQuality {
 }
 
 impl PrintQuality {
-    /// Raster resolution sent to the printer. The exact modes the DeskJet 2300 accepts are
-    /// taken from hpcups' model data during M1; 300 and 600 dpi are the usual pair.
+    /// Raster resolution sent to the printer, from HPLIP's PPD for this model: draft prints
+    /// at 300 dpi, normal and best at 600 (best is a slower, heavier print mode).
     pub const fn dpi(self) -> u32 {
         match self {
-            Self::Draft | Self::Normal => 300,
-            Self::Best => 600,
+            Self::Draft => 300,
+            Self::Normal | Self::Best => 600,
         }
     }
 }

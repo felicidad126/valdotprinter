@@ -4,10 +4,12 @@ ValPrinter talks to HP printers the way HP's own open-source Linux driver, [HPLI
 
 ## hpcups (BSD-3-Clause)
 
-`crates/valprinter-core/src/pcl3gui.rs` follows `prnt/hpcups/Encapsulator.cpp`, `Encapsulator.h`, `Pcl3Gui2.cpp` and `PrinterCommands.h`. Further porting of the raster path (Ernie filter, mode 9, mode 10) will follow the same files.
+The PCL3 GUI encoder in `crates/valprinter-core/src/pcl3gui.rs` and `crates/valprinter-core/src/pcl3gui/` is ported from hpcups: `prnt/hpcups/Encapsulator.cpp`, `Pcl3Gui2.cpp`, `Job.cpp`, `Mode10.cpp`, `Compressor.cpp` and `PrinterCommands.h`. The page geometry in `pcl3gui/layout.rs` uses the values HPLIP's `prnt/drv/hpcups.drv` gives the DeskJet 2300 class. These files carry the notice below.
+
+hpcups also has an "Ernie" filter (`ErnieFilter.cpp`), licensed GPL-2.0-or-later. ValPrinter does not use or port it; Debian and Ubuntu build hpcups without it as well.
 
 ```
-Copyright (c) 1996 - 2009, Hewlett-Packard Co.
+Copyright (c) 1996 - 2015, HP Co.
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without
@@ -18,7 +20,7 @@ are met:
 2. Redistributions in binary form must reproduce the above copyright
    notice, this list of conditions and the following disclaimer in the
    documentation and/or other materials provided with the distribution.
-3. Neither the name of Hewlett-Packard nor the names of its
+3. Neither the name of HP nor the names of its
    contributors may be used to endorse or promote products derived
    from this software without specific prior written permission.
 

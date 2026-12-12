@@ -1,71 +1,60 @@
 //! Platform-independent job building: pages in, printer bytes out.
 
 use valprinter_core::job::PrintSettings;
-use valprinter_core::pcl3gui::{Encoder, RgbPage};
+use valprinter_core::pcl3gui::Encoder;
+use valprinter_core::testpage;
 
-/// Builds the test page job: colour bars and a grey ramp near the top of a white page.
-pub fn test_page(settings: &PrintSettings) -> Result<Vec<u8>, String> {
-    let dpi = settings.quality.dpi();
-    let (width, height) = settings.media.pixels(dpi);
-    let pixels = test_pattern(width, height, dpi);
-    let page = RgbPage {
-        width,
-        height,
-        dpi,
-        pixels: &pixels,
-    };
-
-    let mut encoder =
-        Encoder::new(settings.clone(), "ValPrinter - halaman uji").map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    encoder.start_job(&mut out);
-    encoder
-        .encode_page(&page, &mut out)
-        .map_err(|e| e.to_string())?;
-    encoder.end_job(&mut out);
-    Ok(out)
+/// A job ready for the printer.
+pub struct Job {
+    pub data: Vec<u8>,
+    pub pages: u32,
 }
 
-fn test_pattern(width: u32, height: u32, dpi: u32) -> Vec<u8> {
-    const BARS: [[u8; 3]; 6] = [
-        [0, 255, 255],
-        [255, 0, 255],
-        [255, 255, 0],
-        [0, 0, 0],
-        [255, 0, 0],
-        [0, 0, 255],
-    ];
-    let (w, h) = (width as usize, height as usize);
-    let mut pixels = vec![255u8; w * h * 3];
-    let margin = dpi as usize / 2;
-    let bar_h = dpi as usize / 2;
-    let usable = w.saturating_sub(2 * margin).max(1);
+/// The test page, once per copy. Rows are drawn one at a time, so even at 600 dpi only the
+/// compressed job is held in memory (about 50 KB a page).
+pub fn test_page(settings: &PrintSettings) -> Result<Job, String> {
+    let mut encoder =
+        Encoder::new(settings.clone(), "ValPrinter - halaman uji").map_err(|e| e.to_string())?;
+    let layout = *encoder.layout();
+    let mut data = Vec::new();
+    let mut row = vec![0u8; layout.row_bytes()];
 
-    for y in margin..(margin + 2 * bar_h).min(h) {
-        for x in margin..(w - margin).max(margin) {
-            let rgb = if y < margin + bar_h {
-                BARS[(x - margin) * BARS.len() / usable]
-            } else {
-                let level = 255 - ((x - margin) * 255 / usable) as u8;
-                [level; 3]
-            };
-            let i = (y * w + x) * 3;
-            pixels[i..i + 3].copy_from_slice(&rgb);
+    encoder.start_job(&mut data);
+    for _ in 0..settings.copies {
+        let mut page = encoder.begin_page(&mut data);
+        for y in 0..layout.height {
+            testpage::render_row(&layout, y, &mut row);
+            page.push_row(&row, &mut data).map_err(|e| e.to_string())?;
         }
+        encoder
+            .finish_page(page, &mut data)
+            .map_err(|e| e.to_string())?;
     }
-    pixels
+    encoder.end_job(&mut data);
+
+    Ok(Job {
+        data,
+        pages: encoder.pages(),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use valprinter_core::job::PrintQuality;
 
     #[test]
-    fn pattern_has_page_size() {
-        let px = test_pattern(100, 80, 20);
-        assert_eq!(px.len(), 100 * 80 * 3);
-        // First bar is cyan.
-        let i = (10 * 100 + 10) * 3;
-        assert_eq!(&px[i..i + 3], &[0, 255, 255]);
+    fn test_page_job_is_framed() {
+        let settings = PrintSettings {
+            quality: PrintQuality::Draft,
+            copies: 2,
+            ..PrintSettings::default()
+        };
+        let job = test_page(&settings).unwrap();
+        assert_eq!(job.pages, 2);
+        assert!(job.data.starts_with(b"\x1bE\x1b%-12345X@PJL"));
+        assert!(job.data.ends_with(b"\x1b*rC\x0c\x1bE\x1b%-12345X"));
+        let form_feeds = job.data.windows(5).filter(|w| w == b"\x1b*rC\x0c").count();
+        assert_eq!(form_feeds, 2);
     }
 }

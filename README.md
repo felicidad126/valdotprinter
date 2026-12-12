@@ -7,17 +7,19 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Scaffold awal. Belum ada bagian yang diuji ke printer sungguhan.
+Encoder cetak sudah jadi dan halaman uji bisa dikirim. Belum ada bagian yang diuji ke printer sungguhan.
 
 | Bagian | Windows | Android |
 | --- | --- | --- |
 | Status printer | Cari antrean HP di spooler dan scanner di WIA | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
-| Cetak | Kirim job RAW ke antrean printer sudah ditulis; menunggu encoder raster PCL3 GUI (M1) | Kirim lewat `nusb` sudah ditulis; menunggu encoder (M1) |
+| Cetak | Halaman uji: encoder PCL3 GUI lalu job RAW ke antrean printer | Halaman uji: encoder PCL3 GUI lalu kirim lewat `nusb` |
 | Scan | WIA lewat driver scan HP sudah ditulis | LEDM lewat USB (M2) |
-| Copy | Scan lalu cetak (M1) | M2 |
+| Copy | Scan lalu cetak; tinggal menyambung hasil scan ke encoder (M1) | M2 |
 | Update | Plugin updater Tauri dari GitHub Releases | Cek `latest.json`, tawarkan APK baru (M4) |
 
-Di `valprinter-core`, framing job PCL3 GUI dan pembuat request LEDM sudah ditulis dan dites, mengikuti sumber HPLIP. Raster encoder (Ernie filter, mode 10 dan mode 9) adalah pekerjaan M1.
+Di `valprinter-core`, encoder PCL3 GUI di-port dari hpcups (HPLIP): DeskJet 2300 menerima baris RGB dengan kompresi mode 10. Untuk piksel yang sama, hasilnya identik byte per byte dengan hpcups di Debian/Ubuntu; [`tools/hpcups-compare`](tools/hpcups-compare/compare.sh) mengecek itu di CI. Filter "Ernie" dari hpcups sengaja tidak dipakai (GPL-2.0, dan Debian/Ubuntu juga tidak memakainya). Pembuat request LEDM untuk scan juga sudah ditulis dan dites.
+
+Resolusi mengikuti PPD HPLIP untuk printer ini: Hemat tinta 300 dpi, Normal dan Terbaik 600 dpi. Grayscale memakai tinta hitam saja.
 
 ## Struktur
 
@@ -34,6 +36,7 @@ valdotprinter/
 │  ├─ gen/android/                   # proyek Android (filter USB 03f0:3654, signing rilis)
 │  ├─ windows/hooks.nsh              # hook installer NSIS
 │  └─ tauri.conf.json
+├─ tools/hpcups-compare/            # uji banding encoder dengan hpcups asli
 ├─ .github/workflows/                # CI dan rilis ke GitHub Releases
 ├─ deploy/zimaos/                    # Fase 2
 └─ docs/RELEASING.md
@@ -79,6 +82,12 @@ Tes logika printer:
 
 ```bash
 cargo test -p valprinter-core -p valprinter-usb
+```
+
+Bandingkan encoder dengan hpcups (Ubuntu/Debian; butuh `printer-driver-hpcups`, `cups-ppdc`, `libcups2-dev`):
+
+```bash
+tools/hpcups-compare/compare.sh
 ```
 
 Lihat UI saja di browser (mode pratinjau, tanpa printer):

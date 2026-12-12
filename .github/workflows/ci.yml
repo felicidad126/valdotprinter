@@ -28,6 +28,20 @@ jobs:
       - run: cargo clippy -p valprinter-ui --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test -p valprinter-core -p valprinter-usb
 
+  hpcups:
+    name: Encoder vs hpcups (byte parity)
+    # Pinned: hpcups here is HPLIP 3.23.12, built without the Ernie filter.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install hpcups and CUPS tools
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends printer-driver-hpcups cups-ppdc libcups2-dev
+      - run: tools/hpcups-compare/compare.sh
+
   windows:
     name: Windows app (clippy, test)
     runs-on: windows-latest
