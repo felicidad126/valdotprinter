@@ -1,6 +1,6 @@
 use windows::Win32::Graphics::Printing::{
-    ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW, OpenPrinterW,
-    PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W,
+    AbortPrinter, ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW,
+    OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W,
     StartDocPrinterW, StartPagePrinter, WritePrinter,
 };
 use windows::core::{HSTRING, PWSTR};
@@ -83,55 +83,103 @@ pub fn find_deskjet_queue() -> Result<Option<PrintQueue>> {
 
 /// Sends `data` to `queue` as one RAW job. Returns the number of bytes the spooler took.
 pub fn send_raw(queue: &str, doc_name: &str, data: &[u8]) -> Result<u64> {
-    let name = HSTRING::from(queue);
-    let mut handle = PRINTER_HANDLE::default();
-    unsafe { OpenPrinterW(&name, &mut handle, None) }
-        .map_err(|_| Error::NoQueue(queue.to_string()))?;
-    let printer = OpenPrinter(handle);
+    let mut job = RawJob::start(queue, doc_name)?;
+    job.write(data)?;
+    job.finish()
+}
 
-    let mut doc = to_wide(doc_name);
-    let mut datatype = to_wide("RAW");
-    let info = DOC_INFO_1W {
-        pDocName: PWSTR(doc.as_mut_ptr()),
-        pOutputFile: PWSTR::null(),
-        pDatatype: PWSTR(datatype.as_mut_ptr()),
-    };
-    if unsafe { StartDocPrinterW(printer.0, 1, &info) } == 0 {
-        return Err(last_error("StartDocPrinter"));
-    }
-    let doc = OpenDoc(printer.0);
-    unsafe { StartPagePrinter(doc.0) }
-        .ok()
-        .map_err(|_| last_error("StartPagePrinter"))?;
+/// Bytes per `WritePrinter` call.
+const WRITE_CHUNK: usize = 64 * 1024;
 
-    let mut sent = 0u64;
-    for chunk in data.chunks(64 * 1024) {
-        let mut written = 0u32;
-        unsafe {
-            WritePrinter(
-                doc.0,
-                chunk.as_ptr().cast(),
-                chunk.len() as u32,
-                &mut written,
-            )
+/// A RAW job written as it is produced, so a long job (a copy at 600 dpi) streams to the
+/// spooler instead of sitting whole in memory. Dropping a job before [`RawJob::finish`]
+/// deletes it from the queue, so a failed job does not print half a page.
+pub struct RawJob {
+    queue: String,
+    sent: u64,
+    finished: bool,
+    // Fields drop in order: the document ends before the printer handle closes.
+    doc: OpenDoc,
+    _printer: OpenPrinter,
+}
+
+impl RawJob {
+    pub fn start(queue: &str, doc_name: &str) -> Result<Self> {
+        let name = HSTRING::from(queue);
+        let mut handle = PRINTER_HANDLE::default();
+        unsafe { OpenPrinterW(&name, &mut handle, None) }
+            .map_err(|_| Error::NoQueue(queue.to_string()))?;
+        let printer = OpenPrinter(handle);
+
+        let mut doc = to_wide(doc_name);
+        let mut datatype = to_wide("RAW");
+        let info = DOC_INFO_1W {
+            pDocName: PWSTR(doc.as_mut_ptr()),
+            pOutputFile: PWSTR::null(),
+            pDatatype: PWSTR(datatype.as_mut_ptr()),
+        };
+        if unsafe { StartDocPrinterW(printer.0, 1, &info) } == 0 {
+            return Err(last_error("StartDocPrinter"));
         }
-        .ok()
-        .map_err(|_| last_error("WritePrinter"))?;
-        if written as usize != chunk.len() {
-            return Err(Error::Spooler(format!(
-                "WritePrinter menerima {written} dari {} byte",
-                chunk.len()
-            )));
-        }
-        sent += u64::from(written);
+        let job = Self {
+            queue: queue.to_string(),
+            sent: 0,
+            finished: false,
+            doc: OpenDoc(printer.0),
+            _printer: printer,
+        };
+        unsafe { StartPagePrinter(job.doc.0) }
+            .ok()
+            .map_err(|_| last_error("StartPagePrinter"))?;
+        Ok(job)
     }
 
-    unsafe { EndPagePrinter(doc.0) }
-        .ok()
-        .map_err(|_| last_error("EndPagePrinter"))?;
-    drop(doc);
-    log::info!("sent {sent} bytes to {queue} as RAW");
-    Ok(sent)
+    pub fn write(&mut self, data: &[u8]) -> Result<()> {
+        for chunk in data.chunks(WRITE_CHUNK) {
+            let mut written = 0u32;
+            unsafe {
+                WritePrinter(
+                    self.doc.0,
+                    chunk.as_ptr().cast(),
+                    chunk.len() as u32,
+                    &mut written,
+                )
+            }
+            .ok()
+            .map_err(|_| last_error("WritePrinter"))?;
+            if written as usize != chunk.len() {
+                return Err(Error::Spooler(format!(
+                    "WritePrinter menerima {written} dari {} byte",
+                    chunk.len()
+                )));
+            }
+            self.sent += u64::from(written);
+        }
+        Ok(())
+    }
+
+    /// Ends the job and hands it to the printer. Returns the bytes the spooler took.
+    pub fn finish(mut self) -> Result<u64> {
+        unsafe { EndPagePrinter(self.doc.0) }
+            .ok()
+            .map_err(|_| last_error("EndPagePrinter"))?;
+        self.finished = true;
+        log::info!("sent {} bytes to {} as RAW", self.sent, self.queue);
+        Ok(self.sent)
+    }
+}
+
+impl Drop for RawJob {
+    fn drop(&mut self) {
+        if !self.finished {
+            log::warn!(
+                "deleting the RAW job on {} after {} bytes",
+                self.queue,
+                self.sent
+            );
+            let _ = unsafe { AbortPrinter(self.doc.0) };
+        }
+    }
 }
 
 /// Closes the printer handle on every exit path.

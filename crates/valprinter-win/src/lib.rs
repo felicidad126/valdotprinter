@@ -13,7 +13,7 @@ mod spooler;
 mod wia;
 
 #[cfg(windows)]
-pub use spooler::{PrintQueue, find_deskjet_queue, list_queues, send_raw};
+pub use spooler::{PrintQueue, RawJob, find_deskjet_queue, list_queues, send_raw};
 #[cfg(windows)]
 pub use wia::{Scanner, find_scanner};
 

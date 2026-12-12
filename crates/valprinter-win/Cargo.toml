@@ -21,6 +21,7 @@ windows = { version = "0.101", features = [
     "Devices_Scanners",
     "Foundation",
     "Foundation_Collections",
+    "Graphics_Imaging",
     "Storage",
     "Storage_Search",
     "Storage_Streams",
