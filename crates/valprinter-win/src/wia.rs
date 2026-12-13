@@ -215,7 +215,7 @@ fn decode(file: &StorageFile, scanned: ImageScannerResolution) -> windows::core:
         .join()?
         .DetachPixelData()?;
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         pixels.extend_from_slice(&px[..3]);
     }
     Ok(ScanImage {

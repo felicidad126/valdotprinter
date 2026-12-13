@@ -106,18 +106,15 @@ impl<'a> CopyPage<'a> {
             row.fill(0xFF);
             return;
         }
-        let line_len = self.scan.width as usize * 3;
-        let line = &self.scan.pixels[sy as usize * line_len..][..line_len];
-        for (out, column) in row.chunks_exact_mut(3).zip(&self.columns) {
-            match column {
-                Some(sx) => {
-                    let px = &line[sx * 3..sx * 3 + 3];
-                    for c in 0..3 {
-                        out[c] = self.levels[usize::from(px[c])];
-                    }
-                }
-                None => out.fill(0xFF),
-            }
+        let width = self.scan.width as usize;
+        let (scan_rows, _) = self.scan.pixels.as_chunks::<3>();
+        let line = &scan_rows[sy as usize * width..][..width];
+        let (printed, _) = row.as_chunks_mut::<3>();
+        for (out, column) in printed.iter_mut().zip(&self.columns) {
+            *out = match column {
+                Some(sx) => line[*sx].map(|v| self.levels[usize::from(v)]),
+                None => [0xFF; 3],
+            };
         }
     }
 }
