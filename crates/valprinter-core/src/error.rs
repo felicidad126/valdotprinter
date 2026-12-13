@@ -17,4 +17,13 @@ pub enum Error {
 
     #[error("pengaturan tidak valid: {0}")]
     InvalidSettings(String),
+
+    #[error("scanner sedang sibuk ({0}). Tunggu sebentar lalu coba lagi.")]
+    ScannerBusy(String),
+
+    #[error("scan gagal: {0}")]
+    Scan(String),
+
+    #[error("komunikasi dengan printer gagal: {0}")]
+    Io(#[from] std::io::Error),
 }

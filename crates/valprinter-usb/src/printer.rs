@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::time::Duration;
 
 use nusb::MaybeFuture;
@@ -129,6 +129,41 @@ impl Channel {
         match self.reader.as_mut() {
             Some(reader) => Ok(reader.read(buf)?),
             None => Ok(0),
+        }
+    }
+
+    /// How long a read waits for the printer before failing with `TimedOut`.
+    pub fn set_read_timeout(&mut self, timeout: Duration) {
+        if let Some(reader) = self.reader.as_mut() {
+            reader.set_read_timeout(timeout);
+        }
+    }
+
+    fn reader(&mut self) -> std::io::Result<&mut EndpointRead<Bulk>> {
+        self.reader.as_mut().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "interface ini tidak punya endpoint bulk IN",
+            )
+        })
+    }
+}
+
+/// Responses as a byte stream; USB packet boundaries are ignored, as in hplip.
+impl Read for Channel {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.reader()?.read(buf)
+    }
+}
+
+impl BufRead for Channel {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.reader()?.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        if let Some(reader) = self.reader.as_mut() {
+            reader.consume(amount);
         }
     }
 }

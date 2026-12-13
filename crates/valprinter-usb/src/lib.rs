@@ -8,10 +8,14 @@
 //! The API is blocking. Call it from a worker thread, never from the UI thread.
 
 #[cfg(not(target_arch = "wasm32"))]
+mod ledm;
+#[cfg(not(target_arch = "wasm32"))]
 mod printer;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use printer::{Channel, Printer};
+#[cfg(not(target_arch = "wasm32"))]
+pub use valprinter_core::ledm::client::ScannedPage;
 
 use thiserror::Error;
 

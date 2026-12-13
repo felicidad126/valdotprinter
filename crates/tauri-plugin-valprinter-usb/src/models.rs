@@ -34,3 +34,16 @@ pub(crate) struct Granted {
 pub(crate) struct OpenedFd {
     pub fd: i32,
 }
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SaveArgs<'a> {
+    pub path: &'a str,
+    pub extension: &'a str,
+    pub mime_type: &'a str,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Saved {
+    pub location: String,
+}

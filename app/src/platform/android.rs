@@ -1,10 +1,14 @@
 //! Android: the printer hangs off the tablet's USB-C port; nusb talks to it through the file
-//! descriptor the USB plugin gets from UsbManager.
+//! descriptor the USB plugin gets from UsbManager. Printing uses the printer class
+//! interface, scanning LEDM on HP's vendor interface.
 
-use tauri::AppHandle;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tauri::{AppHandle, Manager};
 use tauri_plugin_valprinter_usb::{UsbDevice, UsbHostExt};
 use valprinter_core::device::{self, Connection, PrinterStatus};
 use valprinter_core::job::{CopySettings, JobOutcome, PrintSettings, ScanOutcome, ScanSettings};
+use valprinter_core::scan_file;
 use valprinter_usb::Printer;
 
 use crate::jobs;
@@ -27,8 +31,8 @@ pub fn printer_status(app: &AppHandle) -> Result<PrinterStatus, String> {
         Some(_) => PrinterStatus::Ready {
             name: DISPLAY_NAME.into(),
             connection: Connection::AndroidUsbHost,
-            // Scanning over LEDM on Android arrives in milestone M2.
-            scan: false,
+            // LEDM over the printer's own USB interface; nothing else to install.
+            scan: true,
         },
     })
 }
@@ -60,12 +64,40 @@ pub fn print_test_page(app: &AppHandle, settings: &PrintSettings) -> Result<JobO
     })
 }
 
-pub fn scan(_app: &AppHandle, _settings: &ScanSettings) -> Result<ScanOutcome, String> {
-    Err(valprinter_core::Error::NotImplemented {
-        feature: "Scan di Android (LEDM)",
-        milestone: "M2",
-    }
-    .to_string())
+pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, String> {
+    let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
+    let usb = app.usb_host();
+    let fd = usb
+        .open_fd(&device.device_name)
+        .map_err(|e| e.to_string())?;
+    let scanned = Printer::from_fd(fd)
+        .map_err(|e| e.to_string())
+        .and_then(|printer| printer.scan(settings).map_err(|e| e.to_string()));
+    let _ = usb.close(&device.device_name);
+    let page = scanned?;
+
+    let bytes = scan_file::encode(&page.jpeg, page.job.resolution, settings.format)
+        .map_err(|e| e.to_string())?;
+    // Written to the app's cache first; the plugin moves it to shared storage, where only
+    // Android's MediaStore may write.
+    let folder = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp = folder.join(format!("scan-{stamp}.{}", settings.format.extension()));
+    std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
+    let location = usb
+        .save_to_shared(
+            &temp,
+            settings.format.extension(),
+            settings.format.mime_type(),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(ScanOutcome {
+        path: location,
+        pages: 1,
+    })
 }
 
 pub fn copy(_app: &AppHandle, _settings: &CopySettings) -> Result<JobOutcome, String> {

@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+log.workspace = true
+png = "0.18"
+zune-jpeg = "0.5"
 
 [dev-dependencies]
 serde_json.workspace = true

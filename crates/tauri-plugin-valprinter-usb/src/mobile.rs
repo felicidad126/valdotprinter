@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use tauri::plugin::{PluginApi, PluginHandle};
 use tauri::{AppHandle, Runtime};
 
-use crate::models::{DeviceArgs, DeviceList, Granted, OpenedFd};
+use crate::models::{DeviceArgs, DeviceList, Granted, OpenedFd, SaveArgs, Saved};
 use crate::{Error, Result, UsbDevice};
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
@@ -55,6 +55,26 @@ impl<R: Runtime> UsbHost<R> {
         // we only borrow it long enough to duplicate it.
         let borrowed = unsafe { BorrowedFd::borrow_raw(opened.fd) };
         Ok(borrowed.try_clone_to_owned()?)
+    }
+
+    /// Moves `file` into shared storage (`Pictures/ValPrinter` for images,
+    /// `Download/ValPrinter` otherwise) under a name with the local date and time, and
+    /// returns where the user will find it. `file` is deleted either way.
+    pub fn save_to_shared(
+        &self,
+        file: &std::path::Path,
+        extension: &str,
+        mime_type: &str,
+    ) -> Result<String> {
+        let saved: Saved = self.0.run_mobile_plugin(
+            "saveToShared",
+            SaveArgs {
+                path: &file.to_string_lossy(),
+                extension,
+                mime_type,
+            },
+        )?;
+        Ok(saved.location)
     }
 
     pub fn close(&self, device_name: &str) -> Result<()> {

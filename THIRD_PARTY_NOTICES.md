@@ -38,7 +38,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## HPLIP SANE LEDM backend (MIT)
 
-`crates/valprinter-core/src/ledm.rs` follows the LEDM scan protocol as HPLIP's SANE backend speaks it, in `scan/sane/ledm.c` and `scan/sane/bb_ledm.c` (request headers, the `ScanSettings` XML, and the job states). `ledm.c` carries the MIT notice below. `bb_ledm.c` carries only "(c) 2010 Copyright Hewlett-Packard Development Company, LP" and no license text of its own; it sits in the same SANE backend directory, which HPLIP's `COPYING` does not place under the GPL. Review this before the first release outside the team.
+`crates/valprinter-core/src/ledm.rs` and `crates/valprinter-core/src/ledm/` follow the LEDM scan protocol as HPLIP's SANE backend speaks it, in `scan/sane/ledm.c`, `scan/sane/bb_ledm.c` and `scan/sane/http.c`: the request headers, the `ScanSettings` XML, the order of requests in a scan job, the job states, and the chunked image download. `crates/valprinter-usb/src/ledm.rs` opens the USB interface HPLIP's `io/hpmud/musb.c` uses for LEDM (class ff, subclass cc, protocol 00). `ledm.c`, `http.c` and `musb.c` carry the MIT notice below. `bb_ledm.c` carries only "(c) 2010 Copyright Hewlett-Packard Development Company, LP" and no license text of its own; it sits in the same SANE backend directory, which HPLIP's `COPYING` does not place under the GPL. Review this before the first release outside the team.
 
 ```
 (c) 2010 Copyright Hewlett-Packard Development Company, LP
