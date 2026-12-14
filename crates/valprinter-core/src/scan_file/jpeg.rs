@@ -66,11 +66,20 @@ pub fn normalize(data: &[u8]) -> Result<Cow<'_, [u8]>> {
     Ok(Cow::Owned(fixed))
 }
 
-/// Decodes to 8-bit gray or RGB.
+/// Decodes to 8-bit gray or RGB, whichever the JPEG holds.
 pub fn decode(data: &[u8]) -> Result<Pixels> {
+    decode_into(data, false)
+}
+
+/// Decodes to 8-bit RGB; a gray JPEG comes out with three equal channels.
+pub fn decode_rgb(data: &[u8]) -> Result<Pixels> {
+    decode_into(data, true)
+}
+
+fn decode_into(data: &[u8], always_rgb: bool) -> Result<Pixels> {
     let data = normalize(data)?;
     let frame = frame(&data)?;
-    let gray = frame.components == 1;
+    let gray = frame.components == 1 && !always_rgb;
     let options = DecoderOptions::default()
         .jpeg_set_out_colorspace(if gray {
             ColorSpace::Luma
@@ -218,6 +227,17 @@ pub(crate) mod tests {
 
         let gray = decode(GRAY).unwrap();
         assert_eq!((gray.components, gray.data.len()), (1, 64 * 48));
+    }
+
+    #[test]
+    fn gray_decodes_to_rgb_on_request() {
+        let gray = decode(GRAY).unwrap();
+        let rgb = decode_rgb(GRAY).unwrap();
+        assert_eq!((rgb.width, rgb.height, rgb.components), (64, 48, 3));
+        for (px, &v) in rgb.data.as_chunks::<3>().0.iter().zip(&gray.data) {
+            assert_eq!(*px, [v; 3]);
+        }
+        assert_eq!(decode_rgb(COLOR).unwrap(), decode(COLOR).unwrap());
     }
 
     #[test]

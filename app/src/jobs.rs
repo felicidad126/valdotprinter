@@ -33,7 +33,7 @@ pub fn test_page(settings: &PrintSettings) -> Result<Job, String> {
 
 /// A scanned page printed once per copy. The bytes go to `sink` as they are encoded: a
 /// photo-like page is several megabytes at 600 dpi. Returns the pages printed.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
 pub fn copy(
     settings: &PrintSettings,
     scan: &ScanImage,

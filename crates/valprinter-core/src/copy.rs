@@ -5,6 +5,7 @@
 
 use crate::job::{CopySettings, PrintQuality, PrintSettings, ScanFormat, ScanSettings};
 use crate::pcl3gui::PageLayout;
+use crate::scan_file::jpeg;
 use crate::{Error, Result};
 
 /// Scanned paper is not pure white. Anything at least this bright prints as no ink, and
@@ -22,7 +23,8 @@ pub fn plan(copy: &CopySettings) -> (ScanSettings, PrintSettings) {
             PrintQuality::Normal | PrintQuality::Best => 300,
         },
         color: copy.color,
-        // Raw-ish pages go straight back to the printer; no PDF wrapping needed.
+        // The scan goes straight back to the printer, never to a file the user keeps. WIA
+        // writes it lossless; LEDM always sends JPEG and ignores this.
         format: ScanFormat::Png,
         media: copy.media,
     };
@@ -48,6 +50,20 @@ pub struct ScanImage {
 }
 
 impl ScanImage {
+    /// The JPEG a LEDM scan returns, scanned at `dpi` in both directions.
+    pub fn from_jpeg(jpeg: &[u8], dpi: u32) -> Result<Self> {
+        let pixels = jpeg::decode_rgb(jpeg)?;
+        let image = Self {
+            width: pixels.width,
+            height: pixels.height,
+            dpi_x: dpi,
+            dpi_y: dpi,
+            pixels: pixels.data,
+        };
+        image.validate()?;
+        Ok(image)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.width == 0 || self.height == 0 || self.dpi_x == 0 || self.dpi_y == 0 {
             return Err(Error::InvalidRaster(format!(
@@ -239,6 +255,31 @@ mod tests {
             pixels: vec![0; 10],
         };
         assert!(CopyPage::new(&scan, &layout(PrintQuality::Normal)).is_err());
+    }
+
+    #[test]
+    fn ledm_jpeg_becomes_an_rgb_scan() {
+        use crate::scan_file::jpeg::tests::{COLOR, GRAY, color_with_dnl};
+
+        let color = ScanImage::from_jpeg(&color_with_dnl(), 200).unwrap();
+        assert_eq!((color.width, color.height), (64, 48));
+        assert_eq!((color.dpi_x, color.dpi_y), (200, 200));
+        assert_eq!(color, ScanImage::from_jpeg(COLOR, 200).unwrap());
+
+        let gray = ScanImage::from_jpeg(GRAY, 300).unwrap();
+        assert_eq!(gray.pixels.len(), 64 * 48 * 3);
+        assert!(
+            gray.pixels
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .all(|[r, g, b]| r == g && g == b)
+        );
+        // A 64-pixel scan at 200 dpi lands on the printed page at its own size.
+        let page = CopyPage::new(&color, &layout(PrintQuality::Normal)).unwrap();
+        assert_eq!(page.columns.iter().flatten().count(), 64 * 3 - 70);
+
+        assert!(ScanImage::from_jpeg(b"\x89PNG", 300).is_err());
     }
 
     #[test]

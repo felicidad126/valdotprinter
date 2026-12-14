@@ -7,14 +7,14 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Encoder cetak sudah jadi, halaman uji bisa dikirim, Copy di Windows dan Scan di Android sudah tersambung. Belum ada bagian yang diuji ke printer sungguhan.
+Encoder cetak sudah jadi, halaman uji bisa dikirim, Copy di Windows dan Android serta Scan di Android sudah tersambung. Belum ada bagian yang diuji ke printer sungguhan.
 
 | Bagian | Windows | Android |
 | --- | --- | --- |
 | Status printer | Cari antrean HP di spooler dan scanner di WIA | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
 | Cetak | Halaman uji: encoder PCL3 GUI lalu job RAW ke antrean printer | Halaman uji: encoder PCL3 GUI lalu kirim lewat `nusb` |
 | Scan | WIA lewat driver scan HP sudah ditulis | LEDM lewat USB: PDF, JPEG, atau PNG, disimpan ke Pictures/ValPrinter (gambar) atau Download/ValPrinter (PDF) |
-| Copy | Scan WIA (PNG/BMP, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap ke antrean | M2 |
+| Copy | Scan WIA (PNG/BMP, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap ke antrean | Scan LEDM (JPEG, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap lewat USB |
 | Update | Plugin updater Tauri dari GitHub Releases | Cek `latest.json`, tawarkan APK baru (M4) |
 
 Di `valprinter-core`, encoder PCL3 GUI di-port dari hpcups (HPLIP): DeskJet 2300 menerima baris RGB dengan kompresi mode 10. Untuk piksel yang sama, hasilnya identik byte per byte dengan hpcups di Debian/Ubuntu; [`tools/hpcups-compare`](tools/hpcups-compare/compare.sh) mengecek itu di CI. Filter "Ernie" dari hpcups sengaja tidak dipakai (GPL-2.0, dan Debian/Ubuntu juga tidak memakainya). Klien scan LEDM (HTTP lewat USB, seperti backend SANE di HPLIP) juga ada di sini dan dites dengan printer tiruan; hasil JPEG dari printer dibungkus menjadi PDF tanpa kompres ulang, atau diubah ke PNG.
@@ -23,7 +23,7 @@ Resolusi mengikuti PPD HPLIP untuk printer ini: Hemat tinta 300 dpi, Normal dan 
 
 Scan di Android tidak butuh izin penyimpanan. Di Android 10 ke atas (termasuk HarmonyOS 4.2), file `ValPrinter-<tanggal>-<jam>` masuk ke Pictures/ValPrinter untuk JPEG dan PNG, dan ke Download/ValPrinter untuk PDF, jadi langsung terlihat di Galeri atau Files. Di Android 8 dan 9, file masuk ke folder app: Android/data/io.github.felicidad126.valprinter/files/Documents/ValPrinter. Resolusi dibulatkan ke resolusi terdekat yang dilaporkan scanner lewat ScanCaps. Jika scanner tidak melapor Idle (misalnya scan lain masih berjalan), app tidak membuat job dan menampilkan pesan "scanner sedang sibuk".
 
-Copy memakai aturan mesin fotokopi: sudut kaca scanner adalah sudut kertas, ukurannya tetap 1:1, dan bagian di luar area cetak (8,4 pt dari tepi) terpotong. Scan dibuat 300 dpi (150 dpi untuk Hemat tinta). Putih kertas hasil scan (nilai 235 ke atas) dicetak tanpa tinta, jadi hasil copy tidak keabuan. F4 dan Legal lebih panjang dari kaca 2335, jadi bagian bawahnya kosong.
+Copy memakai aturan mesin fotokopi: sudut kaca scanner adalah sudut kertas, ukurannya tetap 1:1, dan bagian di luar area cetak (8,4 pt dari tepi) terpotong. Scan dibuat 300 dpi (150 dpi untuk Hemat tinta). Putih kertas hasil scan (nilai 235 ke atas) dicetak tanpa tinta, jadi hasil copy tidak keabuan. F4 dan Legal lebih panjang dari kaca 2335, jadi bagian bawahnya kosong. Di Android, scan dan cetak lewat kabel yang sama, satu per satu: hasil scan tidak disimpan ke file. Jika printer berhenti menerima data selama 30 detik (biasanya kertas habis atau macet), copy dibatalkan dengan pesan untuk mengecek kertas.
 
 ## Struktur
 

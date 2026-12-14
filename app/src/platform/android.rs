@@ -1,11 +1,12 @@
 //! Android: the printer hangs off the tablet's USB-C port; nusb talks to it through the file
 //! descriptor the USB plugin gets from UsbManager. Printing uses the printer class
-//! interface, scanning LEDM on HP's vendor interface.
+//! interface, scanning LEDM on HP's vendor interface, and copy one after the other.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
 use tauri_plugin_valprinter_usb::{UsbDevice, UsbHostExt};
+use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{self, Connection, PrinterStatus};
 use valprinter_core::job::{CopySettings, JobOutcome, PrintSettings, ScanOutcome, ScanSettings};
 use valprinter_core::scan_file;
@@ -54,7 +55,7 @@ pub fn print_test_page(app: &AppHandle, settings: &PrintSettings) -> Result<JobO
     let result = (|| {
         let printer = Printer::from_fd(fd).map_err(|e| e.to_string())?;
         let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
-        channel.send(&job.data).map_err(|e| e.to_string())
+        channel.send(&job.data).map_err(print_error)
     })();
     let _ = usb.close(&device.device_name);
     result?;
@@ -100,10 +101,53 @@ pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, Str
     })
 }
 
-pub fn copy(_app: &AppHandle, _settings: &CopySettings) -> Result<JobOutcome, String> {
-    Err(valprinter_core::Error::NotImplemented {
-        feature: "Copy di Android",
-        milestone: "M2",
+pub fn copy(app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, String> {
+    let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
+    let (scan_settings, print_settings) = copy::plan(settings);
+    let usb = app.usb_host();
+    let fd = usb
+        .open_fd(&device.device_name)
+        .map_err(|e| e.to_string())?;
+    let result = (|| {
+        let printer = Printer::from_fd(fd).map_err(|e| e.to_string())?;
+        let page = printer.scan(&scan_settings).map_err(|e| e.to_string())?;
+        let scan =
+            ScanImage::from_jpeg(&page.jpeg, page.job.resolution).map_err(|e| e.to_string())?;
+        drop(page);
+        log::info!(
+            "copy: scanned {}×{} px at {} dpi",
+            scan.width,
+            scan.height,
+            scan.dpi_x
+        );
+
+        // Same printer, same file descriptor: the scan's LEDM interface is released by now,
+        // and the print interface takes the job as it is encoded.
+        let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
+        let mut sent = 0u64;
+        let pages = jobs::copy(&print_settings, &scan, |bytes| {
+            channel.send(bytes).map_err(print_error)?;
+            sent += bytes.len() as u64;
+            Ok(())
+        })?;
+        Ok(JobOutcome {
+            pages,
+            bytes_sent: sent,
+        })
+    })();
+    let _ = usb.close(&device.device_name);
+    result
+}
+
+const PRINTER_STALLED: &str = "Printer berhenti menerima data. Cek kertas dan lampu \
+peringatan di printer, lalu coba lagi.";
+
+/// A printer that stops taking data is usually out of paper or jammed, not broken.
+fn print_error(err: valprinter_usb::Error) -> String {
+    match &err {
+        valprinter_usb::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => {
+            PRINTER_STALLED.into()
+        }
+        _ => err.to_string(),
     }
-    .to_string())
 }
