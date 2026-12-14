@@ -73,7 +73,7 @@ Sebelum membuat draft, workflow Release memeriksa semua secret di atas dan menco
      ```
 
    Jika versi itu sudah punya tag atau rilis (termasuk draft dari percobaan yang gagal), workflow berhenti dengan pesan. Hapus draft lama di halaman Releases, atau naikkan versi.
-3. Tunggu workflow Release selesai. Jika gagal karena secret kurang, perbaiki penyebabnya lalu klik **Re-run failed jobs** di halaman run itu, bukan **Run workflow** lagi: draft yang sudah dibuat tetap dipakai. Hasilnya draft release berisi:
+3. Tunggu workflow Release selesai. Jika gagal (misalnya ada secret yang kurang), perbaiki penyebabnya lalu klik **Re-run failed jobs** di halaman run itu, bukan **Run workflow** lagi: draft yang sudah dibuat tetap dipakai. Hasilnya draft release berisi:
    - `ValPrinter_<versi>_x64-setup.exe` dan `.msi`, plus file `.sig`
    - `ValPrinter_<versi>_android_aarch64.apk`
    - `latest.json`
