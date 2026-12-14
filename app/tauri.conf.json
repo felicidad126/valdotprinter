@@ -54,7 +54,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "GANTI_DENGAN_PUBLIC_KEY_DARI_TAURI_SIGNER_GENERATE",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ4N0M2MDU1N0YzNjBCMjMKUldRakN6Wi9WV0I4MlBzQlArbDBtTUhLZnRadVlmOFVobWtFRkNvUUFnSnowMjd2Q0Y5ZTl1bDcK",
       "endpoints": [
         "https://github.com/felicidad126/valdotprinter/releases/latest/download/latest.json"
       ],
