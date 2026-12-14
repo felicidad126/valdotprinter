@@ -29,6 +29,31 @@ jobs:
             echo "::error::Isi plugins.updater.pubkey di app/tauri.conf.json dulu (docs/RELEASING.md)."
             exit 1
           fi
+      # Fails before a draft exists, rather than after half the builds have run.
+      - name: Check signing secrets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in TAURI_SIGNING_PRIVATE_KEY ANDROID_KEY_BASE64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Secret belum diisi:$missing (docs/RELEASING.md)."
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/check.jks"
+          echo "$ANDROID_KEY_BASE64" | base64 --decode --ignore-garbage > "$keystore"
+          if ! keytool -list -keystore "$keystore" -storepass "$ANDROID_KEY_PASSWORD" \
+              -alias "$ANDROID_KEY_ALIAS" > /dev/null; then
+            echo "::error::Keystore Android tidak bisa dibuka dengan alias dan password di secrets."
+            rm -f "$keystore"
+            exit 1
+          fi
+          rm -f "$keystore"
       - id: create
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,7 +131,7 @@ jobs:
             echo "::error::Secret ANDROID_KEY_BASE64 belum diisi (docs/RELEASING.md)."
             exit 1
           fi
-          echo "$ANDROID_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/valprinter.jks"
+          echo "$ANDROID_KEY_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/valprinter.jks"
           {
             echo "password=$ANDROID_KEY_PASSWORD"
             echo "keyAlias=$ANDROID_KEY_ALIAS"

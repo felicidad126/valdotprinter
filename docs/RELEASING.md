@@ -4,36 +4,58 @@ Workflow `.github/workflows/release.yml` berjalan saat tag `v*` di-push. Ia memb
 
 ## Sekali saja: kunci dan secrets
 
-Simpan semua kunci di luar repo. Jangan pernah meng-commit file kunci atau keystore.
+Ada dua kunci: kunci updater Tauri (Windows) dan keystore APK (Android). Buat keduanya di komputer sendiri, simpan di luar repo, dan cadangkan di password manager atau flashdisk. Jangan pernah meng-commit file kunci, dan jangan menempelkan kunci privat atau password di chat atau issue. Yang boleh dibagikan hanya public key updater.
+
+Perintah di bawah untuk PowerShell di Windows; padanannya untuk Linux ditulis di bawah tiap perintah.
 
 ### 1. Kunci updater Tauri (Windows)
 
-Paket update wajib ditandatangani; pemeriksaan ini tidak bisa dimatikan.
+Paket update wajib ditandatangani; pemeriksaan ini tidak bisa dimatikan. Perlu Node.js.
 
-```bash
-npx tauri signer generate -w ~/.tauri/valprinter.key
+```powershell
+npx @tauri-apps/cli@2 signer generate -w "$env:USERPROFILE\.tauri\valprinter.key"
 ```
 
-- Salin isi `~/.tauri/valprinter.key.pub` ke `plugins.updater.pubkey` di `app/tauri.conf.json`, menggantikan `GANTI_DENGAN_PUBLIC_KEY_DARI_TAURI_SIGNER_GENERATE`, lalu commit.
-- Di GitHub, buka Settings, Secrets and variables, Actions, lalu tambahkan:
-  - `TAURI_SIGNING_PRIVATE_KEY`: isi file `~/.tauri/valprinter.key`.
-  - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: password yang dipilih saat membuat kunci.
+Di Linux: `npx @tauri-apps/cli@2 signer generate -w ~/.tauri/valprinter.key`.
+
+Perintah ini menanyakan password (boleh kosong) lalu menulis dua file:
+
+- `valprinter.key.pub`: public key. Salin isinya ke `plugins.updater.pubkey` di `app/tauri.conf.json`, menggantikan `GANTI_DENGAN_PUBLIC_KEY_DARI_TAURI_SIGNER_GENERATE`, lalu commit.
+- `valprinter.key`: kunci privat. Isinya menjadi secret `TAURI_SIGNING_PRIVATE_KEY`.
 
 Jika kunci privat hilang, app yang sudah terpasang tidak bisa menerima update lagi.
 
 ### 2. Keystore APK (Android)
 
-```bash
-keytool -genkey -v -keystore valprinter.jks -keyalg RSA -keysize 2048 -validity 10000 -alias valprinter
+Perlu `keytool` dari JDK. Jika belum ada, pasang dengan `winget install EclipseAdoptium.Temurin.21.JDK` lalu buka PowerShell baru. Android Studio juga membawanya di `C:\Program Files\Android\Android Studio\jbr\bin\keytool.exe`.
+
+```powershell
+keytool -genkeypair -v -keystore valprinter.jks -keyalg RSA -keysize 2048 -validity 10000 -alias valprinter
 ```
 
-Tambahkan secrets:
+Isi nama dan organisasi bebas. Password keystore dipakai juga sebagai password kunci. Lalu salin keystore sebagai teks base64 ke clipboard:
 
-- `ANDROID_KEY_BASE64`: hasil `base64 -w0 valprinter.jks`.
-- `ANDROID_KEY_ALIAS`: `valprinter`.
-- `ANDROID_KEY_PASSWORD`: password keystore.
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path valprinter.jks))) | Set-Clipboard
+```
+
+Di Linux: `base64 -w0 valprinter.jks`, lalu salin hasilnya.
 
 Setiap update APK wajib ditandatangani keystore yang sama; Android menolak update dari kunci lain.
+
+### 3. Secrets di GitHub
+
+Buka repo di GitHub, lalu Settings, Secrets and variables, Actions, **New repository secret**:
+
+| Secret | Isi |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | isi file `valprinter.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | password kunci updater; lewati jika kosong |
+| `ANDROID_KEY_BASE64` | teks base64 dari langkah 2 |
+| `ANDROID_KEY_ALIAS` | `valprinter` |
+| `ANDROID_KEY_PASSWORD` | password keystore |
+
+Sebelum membuat draft, workflow Release memeriksa semua secret di atas dan mencoba membuka keystore dengan alias dan password-nya. Jika ada yang kurang atau salah, workflow berhenti dengan pesan yang menyebut secret mana.
 
 ## Setiap rilis
 
