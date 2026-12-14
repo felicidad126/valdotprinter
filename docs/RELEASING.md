@@ -1,6 +1,6 @@
 # Membuat rilis
 
-Workflow `.github/workflows/release.yml` berjalan saat tag `v*` di-push. Ia membuat draft release, membangun installer Windows dan APK Android, lalu mengunggahnya bersama `latest.json`. Draft diperiksa dulu, lalu dipublikasikan dengan tangan; updater hanya membaca rilis yang sudah dipublikasikan.
+Workflow `.github/workflows/release.yml` dijalankan dari tombol **Run workflow** di GitHub atau dengan push tag `v*`. Ia membuat draft release, membangun installer Windows dan APK Android, lalu mengunggahnya bersama `latest.json`. Draft diperiksa dulu, lalu dipublikasikan dengan tangan; updater hanya membaca rilis yang sudah dipublikasikan.
 
 ## Sekali saja: kunci dan secrets
 
@@ -60,17 +60,20 @@ Sebelum membuat draft, workflow Release memeriksa semua secret di atas dan menco
 ## Setiap rilis
 
 1. Naikkan `version` di `package.json`. Ini sumber versi app (installer, APK, `latest.json`); samakan juga `[workspace.package]` di `Cargo.toml` agar rapi.
-2. Commit, lalu buat tag yang sama persis dengan versinya:
+2. Commit ke `main`, lalu jalankan workflow Release dengan salah satu cara:
+   - **Dari browser, tanpa Git:** buka tab Actions di repo, pilih **Release** di kiri, klik **Run workflow**, pastikan branch `main`, lalu **Run workflow**. Tag `v<versi>` dibuat otomatis dari commit itu saat draft dipublikasikan.
+   - **Dengan Git:** buat tag yang sama persis dengan versinya, lalu push.
 
-   ```bash
-   git tag v0.1.0
-   ```
+     ```bash
+     git tag v0.1.0
+     ```
 
-   ```bash
-   git push origin v0.1.0
-   ```
+     ```bash
+     git push origin v0.1.0
+     ```
 
-3. Tunggu workflow Release selesai. Hasilnya draft release berisi:
+   Jika versi itu sudah punya tag atau rilis (termasuk draft dari percobaan yang gagal), workflow berhenti dengan pesan. Hapus draft lama di halaman Releases, atau naikkan versi.
+3. Tunggu workflow Release selesai. Jika gagal karena secret kurang, perbaiki penyebabnya lalu klik **Re-run failed jobs** di halaman run itu, bukan **Run workflow** lagi: draft yang sudah dibuat tetap dipakai. Hasilnya draft release berisi:
    - `ValPrinter_<versi>_x64-setup.exe` dan `.msi`, plus file `.sig`
    - `ValPrinter_<versi>_android_aarch64.apk`
    - `latest.json`
