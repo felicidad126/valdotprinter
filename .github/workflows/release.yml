@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_id: ${{ steps.create.outputs.release_id }}
+      windows_updater: ${{ steps.keys.outputs.windows_updater }}
     steps:
       - uses: actions/checkout@v7
       - name: Check updater public key
@@ -38,20 +39,33 @@ jobs:
             echo "::error::Isi plugins.updater.pubkey di app/tauri.conf.json dulu (docs/RELEASING.md)."
             exit 1
           fi
-      # Fails before a draft exists, rather than after half the builds have run.
-      - name: Check signing secrets
+      # Both keys are optional for a trial release; the draft's notes say what is missing.
+      # A half-filled or wrong Android keystore fails here, before a draft exists.
+      - name: Check signing keys
+        id: keys
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          missing=""
-          for name in TAURI_SIGNING_PRIVATE_KEY ANDROID_KEY_BASE64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "windows_updater=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows_updater=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY belum diisi: installer Windows dibuat tanpa file update (latest.json)."
+          fi
+          filled=0
+          for name in ANDROID_KEY_BASE64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -n "${!name}" ]; then filled=$((filled + 1)); fi
           done
-          if [ -n "$missing" ]; then
-            echo "::error::Secret belum diisi:$missing (docs/RELEASING.md)."
+          if [ "$filled" -eq 0 ]; then
+            echo "android_key=temporary" >> "$GITHUB_OUTPUT"
+            echo "::warning::Keystore Android belum diisi: APK ditandatangani kunci sementara."
+            exit 0
+          fi
+          if [ "$filled" -lt 3 ]; then
+            echo "::error::Secret Android baru terisi sebagian. Isi ANDROID_KEY_BASE64, ANDROID_KEY_ALIAS dan ANDROID_KEY_PASSWORD, atau kosongkan ketiganya (docs/RELEASING.md)."
             exit 1
           fi
           keystore="$RUNNER_TEMP/check.jks"
@@ -63,9 +77,12 @@ jobs:
             exit 1
           fi
           rm -f "$keystore"
+          echo "android_key=team" >> "$GITHUB_OUTPUT"
       - id: create
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS_UPDATER: ${{ steps.keys.outputs.windows_updater }}
+          ANDROID_KEY: ${{ steps.keys.outputs.android_key }}
         run: |
           version=$(node -p "require('./package.json').version")
           tag="v$version"
@@ -96,9 +113,20 @@ jobs:
             echo "::error::Rilis $tag sudah ada, mungkin draft dari percobaan sebelumnya. Hapus di halaman Releases, lalu jalankan lagi."
             exit 1
           fi
+          notes="Windows: jalankan ValPrinter_${version}_x64-setup.exe. Android/MatePad: pasang APK. Panduan ada di README."
+          if [ "$ANDROID_KEY" = "temporary" ]; then
+            notes="$notes
+
+          APK ini ditandatangani kunci sementara karena keystore tim belum diisi. Sebelum memasang rilis yang memakai keystore tim, uninstall dulu ValPrinter dari tablet."
+          fi
+          if [ "$WINDOWS_UPDATER" != "true" ]; then
+            notes="$notes
+
+          Rilis ini tanpa file update otomatis (latest.json) karena kunci updater belum diisi. Installer Windows tetap bisa dipasang seperti biasa."
+          fi
           gh release create "$tag" --draft "${where[@]}" \
             --title "ValPrinter $tag" \
-            --notes "Windows: jalankan ValPrinter_${version}_x64-setup.exe. Android/MatePad: pasang APK. Panduan ada di README."
+            --notes "$notes"
           echo "release_id=$(releases | head -n1)" >> "$GITHUB_OUTPUT"
 
   windows:
@@ -118,6 +146,11 @@ jobs:
         with:
           tool: trunk
       - run: npm ci
+      # Without the updater key, Tauri cannot sign update packages and would stop the build.
+      - name: Skip update packages
+        if: needs.create-release.outputs.windows_updater != 'true'
+        shell: bash
+        run: echo '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/no-updater.json"
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -126,6 +159,8 @@ jobs:
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           updaterJsonPreferNsis: true
+          uploadUpdaterJson: ${{ needs.create-release.outputs.windows_updater == 'true' }}
+          args: ${{ needs.create-release.outputs.windows_updater != 'true' && format('--config {0}/no-updater.json', runner.temp) || '' }}
 
   android:
     needs: create-release
@@ -159,15 +194,25 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEY_BASE64" ]; then
-            echo "::error::Secret ANDROID_KEY_BASE64 belum diisi (docs/RELEASING.md)."
-            exit 1
+          keystore="$RUNNER_TEMP/valprinter.jks"
+          if [ -n "$ANDROID_KEY_BASE64" ]; then
+            echo "$ANDROID_KEY_BASE64" | base64 --decode --ignore-garbage > "$keystore"
+            password=$ANDROID_KEY_PASSWORD
+            alias=$ANDROID_KEY_ALIAS
+          else
+            # No team keystore yet: a key made for this run only and gone with the runner.
+            # Android will not update this APK with one signed by the team key later.
+            password=$(openssl rand -hex 16)
+            echo "::add-mask::$password"
+            alias=valprinter
+            keytool -genkeypair -keystore "$keystore" -storepass "$password" -keypass "$password" \
+              -alias "$alias" -keyalg RSA -keysize 2048 -validity 365 \
+              -dname "CN=ValPrinter uji coba (kunci sementara)"
           fi
-          echo "$ANDROID_KEY_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/valprinter.jks"
           {
-            echo "password=$ANDROID_KEY_PASSWORD"
-            echo "keyAlias=$ANDROID_KEY_ALIAS"
-            echo "storeFile=$RUNNER_TEMP/valprinter.jks"
+            echo "password=$password"
+            echo "keyAlias=$alias"
+            echo "storeFile=$keystore"
           } > app/gen/android/keystore.properties
       - uses: tauri-apps/tauri-action@v1
         env:

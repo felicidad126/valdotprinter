@@ -8,6 +8,12 @@ Ada dua kunci: kunci updater Tauri (Windows) dan keystore APK (Android). Buat ke
 
 Perintah di bawah untuk PowerShell di Windows; padanannya untuk Linux ditulis di bawah tiap perintah.
 
+Untuk rilis uji coba, kedua kunci boleh dilewati dulu; workflow tetap jalan dan catatan draft menyebut apa yang kurang:
+
+- Tanpa kunci updater: installer Windows tetap dibuat, tapi tanpa file update (`latest.json` dan `.sig`).
+- Tanpa keystore: APK ditandatangani kunci sementara yang dibuat khusus untuk run itu lalu hilang. Android menolak memasang APK berkunci tim di atasnya, jadi uninstall versi uji coba itu sebelum memasang rilis berkeystore tim.
+- Keystore yang diisi sebagian (misalnya alias tanpa password) tetap menghentikan workflow.
+
 ### 1. Kunci updater Tauri (Windows)
 
 Paket update wajib ditandatangani; pemeriksaan ini tidak bisa dimatikan. Perlu Node.js.
