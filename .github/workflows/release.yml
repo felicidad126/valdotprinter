@@ -124,8 +124,10 @@ jobs:
               exit 1
             fi
             echo "Memakai lagi draft $tag ($id)."
+            # An edit that leaves tag_name out turns a draft's tag into "untagged-...".
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
-              -f target_commitish="$GITHUB_SHA" -f body="$notes" > /dev/null
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              -f name="ValPrinter $tag" -f body="$notes" > /dev/null
           else
             # The id comes from the answer itself: the release list can lag a new draft.
             id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
