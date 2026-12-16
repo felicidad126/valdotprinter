@@ -95,23 +95,11 @@ jobs:
               echo "::error::Tag $tag sudah ada. Naikkan version di package.json untuk rilis baru."
               exit 1
             fi
-            # GitHub makes the tag from this commit when the draft is published.
-            where=(--target "$GITHUB_SHA")
           else
             if [ "$GITHUB_REF_NAME" != "$tag" ]; then
               echo "::error::Tag $GITHUB_REF_NAME tidak sama dengan versi $tag di package.json."
               exit 1
             fi
-            where=(--verify-tag)
-          fi
-          # Drafts are only in the release list, not under releases/tags.
-          releases() {
-            gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
-              --jq ".[] | select(.tag_name == \"$tag\") | .id"
-          }
-          if [ -n "$(releases)" ]; then
-            echo "::error::Rilis $tag sudah ada, mungkin draft dari percobaan sebelumnya. Hapus di halaman Releases, lalu jalankan lagi."
-            exit 1
           fi
           notes="Windows: jalankan ValPrinter_${version}_x64-setup.exe. Android/MatePad: pasang APK. Panduan ada di README."
           if [ "$ANDROID_KEY" = "temporary" ]; then
@@ -124,10 +112,31 @@ jobs:
 
           Rilis ini tanpa file update otomatis (latest.json) karena kunci updater belum diisi. Installer Windows tetap bisa dipasang seperti biasa."
           fi
-          gh release create "$tag" --draft "${where[@]}" \
-            --title "ValPrinter $tag" \
-            --notes "$notes"
-          echo "release_id=$(releases | head -n1)" >> "$GITHUB_OUTPUT"
+
+          # Drafts are only in the release list, not under releases/tags. A draft left by an
+          # earlier run is reused; the builds replace any files it already has.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+            --jq ".[] | select(.tag_name == \"$tag\") | \"\(.id) \(.draft)\"" | head -n1)
+          if [ -n "$existing" ]; then
+            read -r id draft <<< "$existing"
+            if [ "$draft" != "true" ]; then
+              echo "::error::Rilis $tag sudah dipublikasikan. Naikkan version di package.json untuk rilis baru."
+              exit 1
+            fi
+            echo "Memakai lagi draft $tag ($id)."
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$id" \
+              -f target_commitish="$GITHUB_SHA" -f body="$notes" > /dev/null
+          else
+            # The id comes from the answer itself: the release list can lag a new draft.
+            id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              -f name="ValPrinter $tag" -f body="$notes" -F draft=true --jq .id)
+          fi
+          if [ -z "$id" ]; then
+            echo "::error::Draft $tag tidak terbaca setelah dibuat; tidak ada yang bisa diunggah."
+            exit 1
+          fi
+          echo "release_id=$id" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: create-release
