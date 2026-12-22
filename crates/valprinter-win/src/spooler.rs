@@ -14,7 +14,7 @@ use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use valprinter_core::device::is_windows_name;
 
-use crate::{Error, Result};
+use crate::{Error, Result, eventlog};
 
 /// PRINTER_ATTRIBUTE_WORK_OFFLINE
 const ATTRIBUTE_WORK_OFFLINE: u32 = 0x0000_0400;
@@ -157,6 +157,7 @@ const WRITE_CHUNK: usize = 64 * 1024;
 pub struct RawJob {
     queue: String,
     id: u32,
+    started: Instant,
     sent: u64,
     finished: bool,
     // Fields drop in order: the document ends before the printer handle closes.
@@ -187,6 +188,7 @@ impl RawJob {
         let job = Self {
             queue: queue.to_string(),
             id,
+            started: Instant::now(),
             sent: 0,
             finished: false,
             doc: OpenDoc(printer.0),
@@ -238,6 +240,7 @@ impl RawJob {
         Ok(QueuedJob {
             queue: self.queue.clone(),
             id: self.id,
+            started: self.started,
             bytes: self.sent,
         })
     }
@@ -261,6 +264,7 @@ impl Drop for RawJob {
 pub struct QueuedJob {
     queue: String,
     id: u32,
+    started: Instant,
     pub bytes: u64,
 }
 
@@ -268,11 +272,35 @@ pub struct QueuedJob {
 const POLL: Duration = Duration::from_millis(500);
 /// How long a job may report a problem before it counts as stuck. Some pass by themselves.
 const PROBLEM_GRACE: Duration = Duration::from_secs(10);
+/// How long Windows gets to log a failed job after it left the queue.
+const LOG_DELAY: Duration = Duration::from_secs(2);
 
 impl QueuedJob {
     /// Waits until the printer has taken the whole job. Fails, leaving the job in the queue,
-    /// when it reports a problem that does not pass or is still there after `limit`.
+    /// when it reports a problem that does not pass or is still there after `limit`. Also
+    /// fails when Windows dropped the job without printing it.
     pub fn wait(&self, limit: Duration) -> Result<()> {
+        self.leave_queue(limit)?;
+        let left = Instant::now();
+        loop {
+            // A second extra, since the log and this clock need not agree exactly.
+            let within = self.started.elapsed() + Duration::from_secs(1);
+            match eventlog::job_failed(&self.queue, self.bytes, within) {
+                Ok(true) => {
+                    log::error!("Windows logged job {} as failed", self.id);
+                    return Err(Error::Dropped);
+                }
+                Ok(false) if left.elapsed() < LOG_DELAY => std::thread::sleep(POLL),
+                Ok(false) => return Ok(()),
+                Err(err) => {
+                    log::warn!("cannot tell whether job {} failed: {err}", self.id);
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn leave_queue(&self, limit: Duration) -> Result<()> {
         let printer = OpenPrinter::open(&self.queue)?;
         let started = Instant::now();
         let mut last = JobView::default();
@@ -438,8 +466,8 @@ fn last_error(call: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use windows::Win32::Graphics::Printing::{
-        JOB_CONTROL_DELETE, JOB_CONTROL_RETAIN, PRINTER_ALL_ACCESS, PRINTER_CONTROL_PAUSE,
-        PRINTER_CONTROL_RESUME, PRINTER_DEFAULTSW, SetJobW, SetPrinterW,
+        PRINTER_ALL_ACCESS, PRINTER_CONTROL_PAUSE, PRINTER_CONTROL_RESUME, PRINTER_DEFAULTSW,
+        SetPrinterW,
     };
 
     use super::*;
@@ -542,7 +570,7 @@ mod tests {
             let value = std::env::var(variable).unwrap();
             let (queue, file) = value.split_once('|').unwrap();
 
-            // What v0.1.2 and older did. Printed only: it documents Windows, not our code.
+            // What v0.1.2 and older did. The XPS driver drops the job, and `wait` says so.
             let mut job = RawJob::start_as(
                 OpenPrinter::open(queue).unwrap(),
                 queue,
@@ -557,6 +585,11 @@ mod tests {
                 data.len(),
                 arrived(file).len()
             );
+            if expected == "RAW" {
+                outcome.unwrap();
+            } else {
+                assert!(matches!(outcome, Err(Error::Dropped)), "{outcome:?}");
+            }
             let _ = std::fs::remove_file(file);
 
             assert_eq!(datatype(queue).unwrap(), expected, "{queue}");
@@ -565,59 +598,6 @@ mod tests {
             let received = arrived(file);
             println!("{queue}: sent as {expected}: {} arrived", received.len());
             assert!(received == data, "{queue}: the bytes changed on the way");
-        }
-    }
-
-    /// Not a check: prints every state a job goes through when it fails and when it works,
-    /// with and without asking the spooler to keep it.
-    #[test]
-    #[ignore = "needs the queues in VALPRINTER_TEST_V3 and VALPRINTER_TEST_V4"]
-    fn shows_how_jobs_end() {
-        for variable in ["VALPRINTER_TEST_V3", "VALPRINTER_TEST_V4"] {
-            let value = std::env::var(variable).unwrap();
-            let queue = value.split_once('|').unwrap().0;
-            for datatype in ["RAW", "XPS_PASS"] {
-                for retain in [false, true] {
-                    let printer = OpenPrinter::open(queue).unwrap();
-                    let mut job =
-                        match RawJob::start_as(printer, queue, "ValPrinter - tes", datatype) {
-                            Ok(job) => job,
-                            Err(err) => {
-                                println!("{queue} {datatype}: {err}");
-                                continue;
-                            }
-                        };
-                    let watcher = OpenPrinter::open(queue).unwrap();
-                    if retain {
-                        let set =
-                            unsafe { SetJobW(watcher.0, job.id, 0, None, JOB_CONTROL_RETAIN) };
-                        println!("retain: {}", set.as_bool());
-                    }
-                    job.write(&[b'x'; 100_000]).unwrap();
-                    let job = job.finish().unwrap();
-                    let started = Instant::now();
-                    let mut last = None;
-                    let mut trace = String::new();
-                    while started.elapsed() < Duration::from_secs(15) {
-                        let view = job_view(&watcher, job.id).unwrap();
-                        if last.as_ref() != Some(&view) {
-                            let what = view
-                                .as_ref()
-                                .map_or("gone".into(), |v| format!("{:#x} {:?}", v.status, v.text));
-                            trace += &format!(" [{:?} {what}]", started.elapsed());
-                            if view.is_none() {
-                                break;
-                            }
-                            last = Some(view);
-                        }
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    println!("{queue} {datatype} retain={retain}:{trace}");
-                    unsafe {
-                        let _ = SetJobW(watcher.0, job.id, 0, None, JOB_CONTROL_DELETE);
-                    }
-                }
-            }
         }
     }
 

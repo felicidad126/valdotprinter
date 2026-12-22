@@ -9,6 +9,8 @@
 //! On other platforms the crate only exports [`Error`].
 
 #[cfg(windows)]
+mod eventlog;
+#[cfg(windows)]
 mod spooler;
 #[cfg(windows)]
 mod wia;
@@ -41,6 +43,12 @@ pub enum Error {
 
     #[error("job dihapus dari antrean Windows sebelum tercetak")]
     Deleted,
+
+    #[error(
+        "Windows gagal mengolah job ini untuk printer, jadi tidak ada yang tercetak. Rinciannya \
+         ada di Event Viewer, PrintService/Admin, event 372"
+    )]
+    Dropped,
 
     #[error("scanner WIA: {0}")]
     Scanner(String),

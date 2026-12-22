@@ -10,7 +10,7 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 Encoder cetak sudah jadi, halaman uji bisa dikirim, Scan dan Copy sudah tersambung di Windows dan Android. Sudah dicoba di printer asli lewat Windows:
 
 - **Scan:** berhasil sejak v0.1.2.
-- **Cetak dan Copy:** sampai v0.1.2 job hilang tanpa tercetak, padahal test page Windows keluar. v0.1.3 memakai datatype `XPS_PASS` untuk driver berbasis XPS, sesuai [dokumentasi Microsoft](https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript); belum diuji di printer asli.
+- **Cetak dan Copy:** sampai v0.1.2 job hilang tanpa tercetak, padahal test page Windows keluar. v0.1.3 memakai datatype `XPS_PASS` untuk driver berbasis XPS, sesuai [dokumentasi Microsoft](https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript); belum diuji di printer asli. App sekarang juga membaca log PrintService Windows, karena job yang gagal di sana hilang dari antrean dengan status yang sama seperti job sukses.
 
 Android belum diuji.
 
