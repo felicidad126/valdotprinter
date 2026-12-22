@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Printing::{
 };
 use windows::core::{HSTRING, PWSTR};
 
-use valprinter_core::device::WINDOWS_MODEL_NAME;
+use valprinter_core::device::is_windows_name;
 
 use crate::{Error, Result};
 
@@ -35,7 +35,7 @@ pub struct PrintQueue {
 
 impl PrintQueue {
     pub fn is_deskjet_2300(&self) -> bool {
-        self.driver.contains(WINDOWS_MODEL_NAME) || self.name.contains(WINDOWS_MODEL_NAME)
+        is_windows_name(&self.driver) || is_windows_name(&self.name)
     }
 
     pub fn is_usb(&self) -> bool {
@@ -407,7 +407,7 @@ mod tests {
         PrintQueue {
             name: name.into(),
             port: port.into(),
-            driver: "HP DeskJet 2300 series".into(),
+            driver: "HP DJ 2300 series PCL-3".into(),
             status: 0,
             attributes,
         }

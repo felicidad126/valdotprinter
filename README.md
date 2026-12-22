@@ -7,7 +7,7 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Encoder cetak sudah jadi, halaman uji bisa dikirim, Scan dan Copy sudah tersambung di Windows dan Android. Uji pertama di printer asli (v0.1.0, Windows): printer terdeteksi, tetapi Scan dan Copy gagal. Mulai v0.1.1 scan di Windows memakai jalur WIA yang lain. Uji kedua (v0.1.1): halaman uji masuk antrean Windows tetapi tidak keluar dari printer, dan Windows tidak melihat scannernya; penyebabnya belum diketahui. Mulai v0.1.2 app menunggu sampai job benar-benar diambil printer dan menyebut alasannya jika tertahan. Android belum diuji.
+Encoder cetak sudah jadi, halaman uji bisa dikirim, Scan dan Copy sudah tersambung di Windows dan Android. Uji pertama di printer asli (v0.1.0, Windows): printer terdeteksi, tetapi Scan dan Copy gagal. Mulai v0.1.1 scan di Windows memakai jalur WIA yang lain. Uji kedua (v0.1.1): scanner tidak ditemukan karena driver HP menamainya "HP DJ 2300 series (USB)", bukan "DeskJet 2300 series"; diperbaiki di v0.1.2, belum diuji ulang. Halaman uji tidak keluar dari printer, tetapi test page Windows sendiri juga tidak; penyebabnya masih dicari. Mulai v0.1.2 app menunggu sampai job keluar dari antrean Windows dan menyebut alasannya jika tertahan. Android belum diuji.
 
 | Bagian | Windows | Android |
 | --- | --- | --- |

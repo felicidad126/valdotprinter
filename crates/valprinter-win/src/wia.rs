@@ -30,7 +30,7 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{BSTR, HRESULT, Interface};
 
-use valprinter_core::device::{DESKJET_2300_PRODUCT_ID, HP_VENDOR_ID};
+use valprinter_core::device::{DESKJET_2300_PRODUCT_ID, HP_VENDOR_ID, is_windows_name};
 use valprinter_core::job::{ColorMode, ScanSettings};
 use valprinter_core::media::MediaSize;
 use valprinter_core::scan_file::{Pixels, bmp, jpeg};
@@ -103,13 +103,10 @@ struct Device {
 }
 
 impl Device {
-    /// The name comes from the driver's INF file and need not be the print queue's, so a
-    /// shortened one ("HP DJ 2300 series") or the printer's USB ids count too.
+    /// By name, or by the printer's USB ids in case a driver names it differently.
     fn is_deskjet(&self) -> bool {
-        let name = self.name.to_uppercase();
         let usb_ids = format!("VID_{HP_VENDOR_ID:04X}&PID_{DESKJET_2300_PRODUCT_ID:04X}");
-        name.contains("2300") && (name.contains("DESKJET") || name.contains("DJ"))
-            || self.pnp_id.to_uppercase().contains(&usb_ids)
+        is_windows_name(&self.name) || self.pnp_id.to_uppercase().contains(&usb_ids)
     }
 }
 

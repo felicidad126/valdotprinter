@@ -11,8 +11,13 @@ pub const HP_VENDOR_ID: u16 = 0x03f0;
 /// question in the PRD.
 pub const DESKJET_2300_PRODUCT_ID: u16 = 0x3654;
 
-/// Name the Windows spooler gives the device once HP's driver is installed.
-pub const WINDOWS_MODEL_NAME: &str = "DeskJet 2300 series";
+/// Whether Windows means the DeskJet 2300 by `name`. HP's driver package is not consistent:
+/// on a real 2335 the print queue is "HP DeskJet 2300 series", its driver "HP DJ 2300 series
+/// PCL-3" and the WIA scanner "HP DJ 2300 series (USB)".
+pub fn is_windows_name(name: &str) -> bool {
+    let name = name.to_uppercase();
+    name.contains("2300") && (name.contains("DESKJET") || name.contains("DJ "))
+}
 
 /// USB interface triples (class, subclass, protocol) the printer exposes.
 pub mod interface {
@@ -74,6 +79,25 @@ mod tests {
         assert!(is_supported(0x03f0, 0x3654));
         assert!(!is_supported(0x03f0, 0x0001));
         assert!(!is_supported(0x04a9, 0x3654));
+    }
+
+    #[test]
+    fn recognises_the_names_windows_uses() {
+        for name in [
+            "HP DeskJet 2300 series",
+            "HP DeskJet 2300 series (Copy 1)",
+            "HP DJ 2300 series PCL-3",
+            "HP DJ 2300 series (USB)",
+        ] {
+            assert!(is_windows_name(name), "{name}");
+        }
+        for name in [
+            "HP DeskJet 2700 series",
+            "Canon LiDE 2300",
+            "HP LaserJet 2300",
+        ] {
+            assert!(!is_windows_name(name), "{name}");
+        }
     }
 
     #[test]
