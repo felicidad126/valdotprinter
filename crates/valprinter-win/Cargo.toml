@@ -1,6 +1,6 @@
 [package]
 name = "valprinter-win"
-description = "Windows backend for ValPrinter: RAW jobs through the print spooler, scanning through WIA."
+description = "Windows backend for ValPrinter: printer language through the print spooler, scanning through WIA."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true

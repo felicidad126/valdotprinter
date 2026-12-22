@@ -7,12 +7,17 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Encoder cetak sudah jadi, halaman uji bisa dikirim, Scan dan Copy sudah tersambung di Windows dan Android. Uji pertama di printer asli (v0.1.0, Windows): printer terdeteksi, tetapi Scan dan Copy gagal. Mulai v0.1.1 scan di Windows memakai jalur WIA yang lain. Uji kedua (v0.1.1): scanner tidak ditemukan karena driver HP menamainya "HP DJ 2300 series (USB)", bukan "DeskJet 2300 series"; diperbaiki di v0.1.2, belum diuji ulang. Halaman uji tidak keluar dari printer, tetapi test page Windows sendiri juga tidak; penyebabnya masih dicari. Mulai v0.1.2 app menunggu sampai job keluar dari antrean Windows dan menyebut alasannya jika tertahan. Android belum diuji.
+Encoder cetak sudah jadi, halaman uji bisa dikirim, Scan dan Copy sudah tersambung di Windows dan Android. Sudah dicoba di printer asli lewat Windows:
+
+- **Scan:** berhasil sejak v0.1.2.
+- **Cetak dan Copy:** sampai v0.1.2 job hilang tanpa tercetak, padahal test page Windows keluar. v0.1.3 memakai datatype `XPS_PASS` untuk driver berbasis XPS, sesuai [dokumentasi Microsoft](https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript); belum diuji di printer asli.
+
+Android belum diuji.
 
 | Bagian | Windows | Android |
 | --- | --- | --- |
 | Status printer | Cari antrean HP di spooler dan scanner di WIA, tandai kalau offline, cek ulang tiap 5 detik | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
-| Cetak | Halaman uji: encoder PCL3 GUI lalu job RAW ke antrean printer | Halaman uji: encoder PCL3 GUI lalu kirim lewat `nusb` |
+| Cetak | Halaman uji: encoder PCL3 GUI lalu job langsung ke antrean printer | Halaman uji: encoder PCL3 GUI lalu kirim lewat `nusb` |
 | Scan | WIA 2.0 lewat driver scan HP: PDF, JPEG, atau PNG, disimpan ke Documents\ValPrinter | LEDM lewat USB: PDF, JPEG, atau PNG, disimpan ke Pictures/ValPrinter (gambar) atau Download/ValPrinter (PDF) |
 | Copy | Scan WIA (BMP, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap ke antrean | Scan LEDM (JPEG, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap lewat USB |
 | Update | Plugin updater Tauri dari GitHub Releases | Cek `latest.json`, tawarkan APK baru (M4) |
@@ -34,7 +39,7 @@ valdotprinter/
 ├─ crates/
 │  ├─ valprinter-core/               # model job, encoder PCL3 GUI, klien LEDM; tanpa I/O, bisa ke wasm
 │  ├─ valprinter-usb/                # transport USB di atas nusb (Android lewat fd, Linux, WinUSB cadangan)
-│  ├─ valprinter-win/                # Windows: spooler RAW untuk cetak, WIA untuk scan
+│  ├─ valprinter-win/                # Windows: spooler untuk cetak, WIA untuk scan
 │  ├─ valprinter-ui/                 # UI Leptos (CSR), dibangun Trunk ke /dist
 │  └─ tauri-plugin-valprinter-usb/   # plugin Tauri: izin USB dan file descriptor dari Android (Kotlin)
 ├─ app/                              # proyek Tauri 2

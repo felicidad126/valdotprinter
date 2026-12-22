@@ -1,7 +1,8 @@
 //! Windows backend for ValPrinter.
 //!
-//! - Printing: PCL3 GUI bytes from `valprinter-core` go to the HP print queue as a `RAW` job,
-//!   so the spooler passes them to `usbprint.sys` untouched (PRD PR-9).
+//! - Printing: PCL3 GUI bytes from `valprinter-core` go to the HP print queue in a datatype
+//!   the spooler passes to `usbprint.sys` untouched: `XPS_PASS` for an XPS-based driver, `RAW`
+//!   for the others (PRD PR-9).
 //! - Scanning: WIA 2.0 through the HP scan driver (PRD DV-5).
 //!
 //! Every call blocks. Run them on a worker thread (`spawn_blocking`), never on the UI thread.
@@ -13,7 +14,9 @@ mod spooler;
 mod wia;
 
 #[cfg(windows)]
-pub use spooler::{PrintQueue, QueuedJob, RawJob, find_deskjet_queue, list_queues, send_raw};
+pub use spooler::{
+    PrintQueue, QueuedJob, RawJob, datatype, find_deskjet_queue, list_queues, send_raw,
+};
 #[cfg(windows)]
 pub use wia::{Scan, Scanner, ScannerSearch, find_scanner};
 

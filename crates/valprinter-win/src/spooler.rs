@@ -2,14 +2,15 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::ERROR_INVALID_PARAMETER;
 use windows::Win32::Graphics::Printing::{
-    AbortPrinter, ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW, GetJobW,
-    JOB_INFO_1W, JOB_STATUS_BLOCKED_DEVQ, JOB_STATUS_COMPLETE, JOB_STATUS_DELETED,
-    JOB_STATUS_DELETING, JOB_STATUS_ERROR, JOB_STATUS_OFFLINE, JOB_STATUS_PAPEROUT,
-    JOB_STATUS_PAUSED, JOB_STATUS_PRINTED, JOB_STATUS_USER_INTERVENTION, OpenPrinterW,
-    PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W,
-    StartDocPrinterW, StartPagePrinter, WritePrinter,
+    AbortPrinter, ClosePrinter, DOC_INFO_1W, DRIVER_INFO_8W, EndDocPrinter, EndPagePrinter,
+    EnumPrintersW, GetJobW, GetPrinterDriverW, JOB_INFO_1W, JOB_STATUS_BLOCKED_DEVQ,
+    JOB_STATUS_COMPLETE, JOB_STATUS_DELETED, JOB_STATUS_DELETING, JOB_STATUS_ERROR,
+    JOB_STATUS_OFFLINE, JOB_STATUS_PAPEROUT, JOB_STATUS_PAUSED, JOB_STATUS_PRINTED,
+    JOB_STATUS_USER_INTERVENTION, OpenPrinterW, PRINTER_DRIVER_XPS, PRINTER_ENUM_CONNECTIONS,
+    PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W, StartDocPrinterW, StartPagePrinter,
+    WritePrinter,
 };
-use windows::core::{HSTRING, PWSTR};
+use windows::core::{HSTRING, PCWSTR, PWSTR};
 
 use valprinter_core::device::is_windows_name;
 
@@ -105,7 +106,42 @@ fn pick_deskjet(queues: Vec<PrintQueue>) -> Option<PrintQueue> {
         .min_by_key(|q| (q.is_offline(), !q.is_usb()))
 }
 
-/// Puts `data` into `queue` as one RAW job.
+/// The spooler datatype that takes our bytes to the printer untouched.
+///
+/// An XPS-based driver (every v4 driver, and some v3 ones) puts RAW data through its
+/// rendering filters, which expect XPS and fail on anything else. Windows only notes that in
+/// its PrintService log (event 372), which is how a real DeskJet 2335 lost every job up to
+/// v0.1.2. For those drivers `XPS_PASS` skips the filters.
+/// <https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript>
+pub fn datatype(queue: &str) -> Result<&'static str> {
+    pass_through_type(&OpenPrinter::open(queue)?)
+}
+
+fn pass_through_type(printer: &OpenPrinter) -> Result<&'static str> {
+    let mut needed = 0u32;
+    // First call only reports the buffer size.
+    let _ = unsafe { GetPrinterDriverW(printer.0, PCWSTR::null(), 8, None, &mut needed) };
+    if needed == 0 {
+        return Err(last_error("GetPrinterDriver"));
+    }
+    let mut storage = vec![0u64; (needed as usize).div_ceil(8)];
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(storage.as_mut_ptr().cast::<u8>(), storage.len() * 8)
+    };
+    unsafe { GetPrinterDriverW(printer.0, PCWSTR::null(), 8, Some(bytes), &mut needed) }
+        .ok()
+        .map_err(|_| last_error("GetPrinterDriver"))?;
+    let driver = unsafe { &*storage.as_ptr().cast::<DRIVER_INFO_8W>() };
+    let xps = driver.dwPrinterDriverAttributes & PRINTER_DRIVER_XPS != 0;
+    log::debug!(
+        "driver version {}, attributes {:#x}",
+        driver.cVersion,
+        driver.dwPrinterDriverAttributes
+    );
+    Ok(if xps { "XPS_PASS" } else { "RAW" })
+}
+
+/// Puts `data` into `queue` as one job of printer language, see [`RawJob`].
 pub fn send_raw(queue: &str, doc_name: &str, data: &[u8]) -> Result<QueuedJob> {
     let mut job = RawJob::start(queue, doc_name)?;
     job.write(data)?;
@@ -115,7 +151,7 @@ pub fn send_raw(queue: &str, doc_name: &str, data: &[u8]) -> Result<QueuedJob> {
 /// Bytes per `WritePrinter` call.
 const WRITE_CHUNK: usize = 64 * 1024;
 
-/// A RAW job written as it is produced, so a long job (a copy at 600 dpi) streams to the
+/// A job of ready-made printer language, written as it is produced, so a long job (a copy at 600 dpi) streams to the
 /// spooler instead of sitting whole in memory. Dropping a job before [`RawJob::finish`]
 /// deletes it from the queue, so a failed job does not print half a page.
 pub struct RawJob {
@@ -130,14 +166,15 @@ pub struct RawJob {
 
 impl RawJob {
     pub fn start(queue: &str, doc_name: &str) -> Result<Self> {
-        let name = HSTRING::from(queue);
-        let mut handle = PRINTER_HANDLE::default();
-        unsafe { OpenPrinterW(&name, &mut handle, None) }
-            .map_err(|_| Error::NoQueue(queue.to_string()))?;
-        let printer = OpenPrinter(handle);
+        let printer = OpenPrinter::open(queue)?;
+        let datatype = pass_through_type(&printer)?;
+        Self::start_as(printer, queue, doc_name, datatype)
+    }
 
+    fn start_as(printer: OpenPrinter, queue: &str, doc_name: &str, datatype: &str) -> Result<Self> {
+        log::info!("starting a {datatype} job on {queue}");
         let mut doc = to_wide(doc_name);
-        let mut datatype = to_wide("RAW");
+        let mut datatype = to_wide(datatype);
         let info = DOC_INFO_1W {
             pDocName: PWSTR(doc.as_mut_ptr()),
             pOutputFile: PWSTR::null(),
@@ -193,7 +230,7 @@ impl RawJob {
             .map_err(|_| last_error("EndPagePrinter"))?;
         self.finished = true;
         log::info!(
-            "queued job {} on {}: {} bytes of RAW data",
+            "queued job {} on {}: {} bytes",
             self.id,
             self.queue,
             self.sent
@@ -210,7 +247,7 @@ impl Drop for RawJob {
     fn drop(&mut self) {
         if !self.finished {
             log::warn!(
-                "deleting the RAW job on {} after {} bytes",
+                "deleting the job on {} after {} bytes",
                 self.queue,
                 self.sent
             );
@@ -236,12 +273,7 @@ impl QueuedJob {
     /// Waits until the printer has taken the whole job. Fails, leaving the job in the queue,
     /// when it reports a problem that does not pass or is still there after `limit`.
     pub fn wait(&self, limit: Duration) -> Result<()> {
-        let name = HSTRING::from(self.queue.as_str());
-        let mut handle = PRINTER_HANDLE::default();
-        unsafe { OpenPrinterW(&name, &mut handle, None) }
-            .map_err(|_| Error::NoQueue(self.queue.clone()))?;
-        let printer = OpenPrinter(handle);
-
+        let printer = OpenPrinter::open(&self.queue)?;
         let started = Instant::now();
         let mut last = JobView::default();
         let mut problem_since = None;
@@ -360,6 +392,15 @@ fn job_gone() -> Result<Option<JobView>> {
 /// Closes the printer handle on every exit path.
 struct OpenPrinter(PRINTER_HANDLE);
 
+impl OpenPrinter {
+    fn open(queue: &str) -> Result<Self> {
+        let mut handle = PRINTER_HANDLE::default();
+        unsafe { OpenPrinterW(&HSTRING::from(queue), &mut handle, None) }
+            .map_err(|_| Error::NoQueue(queue.to_string()))?;
+        Ok(Self(handle))
+    }
+}
+
 impl Drop for OpenPrinter {
     fn drop(&mut self) {
         let _ = unsafe { ClosePrinter(self.0) };
@@ -397,8 +438,8 @@ fn last_error(call: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use windows::Win32::Graphics::Printing::{
-        PRINTER_ALL_ACCESS, PRINTER_CONTROL_PAUSE, PRINTER_CONTROL_RESUME, PRINTER_DEFAULTSW,
-        SetPrinterW,
+        JOB_CONTROL_DELETE, JOB_CONTROL_RETAIN, PRINTER_ALL_ACCESS, PRINTER_CONTROL_PAUSE,
+        PRINTER_CONTROL_RESUME, PRINTER_DEFAULTSW, SetJobW, SetPrinterW,
     };
 
     use super::*;
@@ -483,6 +524,115 @@ mod tests {
         control(&name, PRINTER_CONTROL_RESUME);
         job.wait(Duration::from_secs(60)).unwrap();
         assert!(!find().is_paused());
+    }
+
+    /// Needs two queues that print into files: `VALPRINTER_TEST_V3` on a GDI driver and
+    /// `VALPRINTER_TEST_V4` on an XPS one, as `queue name|file`. CI makes them; see ci.yml.
+    #[test]
+    #[ignore = "needs the queues in VALPRINTER_TEST_V3 and VALPRINTER_TEST_V4"]
+    fn bytes_reach_the_port_untouched() {
+        // Starts like a real job. Later bytes cover every value.
+        let mut data = b"\x1bE\x1b%-12345X@PJL ENTER LANGUAGE=PCL3GUI\n".to_vec();
+        data.extend((0..200_000u32).map(|i| (i * 7 + i / 256) as u8));
+
+        for (variable, expected) in [
+            ("VALPRINTER_TEST_V3", "RAW"),
+            ("VALPRINTER_TEST_V4", "XPS_PASS"),
+        ] {
+            let value = std::env::var(variable).unwrap();
+            let (queue, file) = value.split_once('|').unwrap();
+
+            // What v0.1.2 and older did. Printed only: it documents Windows, not our code.
+            let mut job = RawJob::start_as(
+                OpenPrinter::open(queue).unwrap(),
+                queue,
+                "ValPrinter - tes RAW",
+                "RAW",
+            )
+            .unwrap();
+            job.write(&data).unwrap();
+            let outcome = job.finish().unwrap().wait(Duration::from_secs(30));
+            println!(
+                "{queue}: sent {} bytes as RAW: {outcome:?}, {} arrived",
+                data.len(),
+                arrived(file).len()
+            );
+            let _ = std::fs::remove_file(file);
+
+            assert_eq!(datatype(queue).unwrap(), expected, "{queue}");
+            let job = send_raw(queue, "ValPrinter - tes", &data).unwrap();
+            job.wait(Duration::from_secs(60)).unwrap();
+            let received = arrived(file);
+            println!("{queue}: sent as {expected}: {} arrived", received.len());
+            assert!(received == data, "{queue}: the bytes changed on the way");
+        }
+    }
+
+    /// Not a check: prints every state a job goes through when it fails and when it works,
+    /// with and without asking the spooler to keep it.
+    #[test]
+    #[ignore = "needs the queues in VALPRINTER_TEST_V3 and VALPRINTER_TEST_V4"]
+    fn shows_how_jobs_end() {
+        for variable in ["VALPRINTER_TEST_V3", "VALPRINTER_TEST_V4"] {
+            let value = std::env::var(variable).unwrap();
+            let queue = value.split_once('|').unwrap().0;
+            for datatype in ["RAW", "XPS_PASS"] {
+                for retain in [false, true] {
+                    let printer = OpenPrinter::open(queue).unwrap();
+                    let mut job =
+                        match RawJob::start_as(printer, queue, "ValPrinter - tes", datatype) {
+                            Ok(job) => job,
+                            Err(err) => {
+                                println!("{queue} {datatype}: {err}");
+                                continue;
+                            }
+                        };
+                    let watcher = OpenPrinter::open(queue).unwrap();
+                    if retain {
+                        let set =
+                            unsafe { SetJobW(watcher.0, job.id, 0, None, JOB_CONTROL_RETAIN) };
+                        println!("retain: {}", set.as_bool());
+                    }
+                    job.write(&[b'x'; 100_000]).unwrap();
+                    let job = job.finish().unwrap();
+                    let started = Instant::now();
+                    let mut last = None;
+                    let mut trace = String::new();
+                    while started.elapsed() < Duration::from_secs(15) {
+                        let view = job_view(&watcher, job.id).unwrap();
+                        if last.as_ref() != Some(&view) {
+                            let what = view
+                                .as_ref()
+                                .map_or("gone".into(), |v| format!("{:#x} {:?}", v.status, v.text));
+                            trace += &format!(" [{:?} {what}]", started.elapsed());
+                            if view.is_none() {
+                                break;
+                            }
+                            last = Some(view);
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    println!("{queue} {datatype} retain={retain}:{trace}");
+                    unsafe {
+                        let _ = SetJobW(watcher.0, job.id, 0, None, JOB_CONTROL_DELETE);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The port's output file, once it has stopped growing.
+    fn arrived(file: &str) -> Vec<u8> {
+        let mut last = Vec::new();
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = std::fs::read(file).unwrap_or_default();
+            if !now.is_empty() && now == last {
+                break;
+            }
+            last = now;
+        }
+        last
     }
 
     fn control(queue: &str, command: u32) {

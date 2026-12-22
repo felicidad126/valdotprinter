@@ -1,4 +1,4 @@
-//! Windows: print through the HP queue as RAW, scan through WIA, copy as both in turn.
+//! Windows: print through the HP queue in printer language, scan through WIA, copy as both in turn.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -36,7 +36,12 @@ pub fn printer_status(_app: &AppHandle) -> Result<PrinterStatus, String> {
     }
     let scan_problem = find_scanner().err();
     Ok(PrinterStatus::Ready {
-        detail: Some(format!("Port {} · driver {}", queue.port, queue.driver)),
+        detail: Some(format!(
+            "Port {} · driver {} · data {}",
+            queue.port,
+            queue.driver,
+            valprinter_win::datatype(&queue.name).map_or_else(|e| e.to_string(), Into::into)
+        )),
         name: queue.name,
         connection: Connection::WindowsSpooler,
         scan: scan_problem.is_none(),

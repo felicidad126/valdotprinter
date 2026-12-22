@@ -64,7 +64,7 @@ pub enum PrinterStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Connection {
-    /// Windows print queue fed with RAW data; scanning through WIA.
+    /// Windows print queue fed with ready-made printer language; scanning through WIA.
     WindowsSpooler,
     /// Direct USB through Android's USB host API and `nusb`.
     AndroidUsbHost,

@@ -70,8 +70,23 @@ jobs:
           Add-PrinterDriver -Name 'Generic / Text Only'
           if (-not (Get-PrinterPort -Name 'NUL:' -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name 'NUL:' }
           Add-Printer -Name $env:VALPRINTER_TEST_QUEUE -DriverName 'Generic / Text Only' -PortName 'NUL:'
-          cargo test -p valprinter-win -- --ignored --nocapture
-          exit $LASTEXITCODE
+          # Two more queues print into files, to compare what arrives with what was sent.
+          # Microsoft's PDF driver is an XPS-based v4 driver, which drops data sent as RAW.
+          Get-PrinterDriver | Format-Table Name, MajorVersion | Out-Host
+          $folder = Join-Path $env:RUNNER_TEMP 'ports'
+          New-Item -ItemType Directory $folder | Out-Null
+          icacls $folder /grant '*S-1-1-0:(OI)(CI)F' | Out-Null
+          foreach ($q in @(@('V3', 'Generic / Text Only'), @('V4', 'Microsoft Print To PDF'))) {
+            $file = Join-Path $folder "$($q[0]).prn"
+            Add-PrinterPort -Name $file
+            Add-Printer -Name "ValPrinter $($q[0])" -DriverName $q[1] -PortName $file
+            Set-Item "env:VALPRINTER_TEST_$($q[0])" "ValPrinter $($q[0])|$file"
+          }
+          cargo test -p valprinter-win -- --ignored --nocapture --test-threads 1
+          $result = $LASTEXITCODE
+          Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 10 -ErrorAction SilentlyContinue |
+            Format-List TimeCreated, Id, Message | Out-Host
+          exit $result
 
   android:
     name: Android APK (debug build)

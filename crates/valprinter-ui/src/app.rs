@@ -162,7 +162,7 @@ fn StatusCard(
                 .into_any(),
                 Some(Ok(PrinterStatus::Ready { name, connection, detail, scan, scan_problem })) => {
                     let via = match connection {
-                        Connection::WindowsSpooler => "Antrean printer Windows · data RAW",
+                        Connection::WindowsSpooler => "Antrean printer Windows",
                         Connection::AndroidUsbHost => "Kabel USB langsung",
                     };
                     let scan_text = if scan { "Scan siap" } else { "Scan belum bisa dipakai" };
