@@ -6,13 +6,11 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{Connection, PrinterStatus};
-use valprinter_core::job::{
-    CopySettings, JobOutcome, PrintQuality, PrintSettings, ScanOutcome, ScanSettings,
-};
+use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
 use valprinter_core::scan_file;
 use valprinter_win::{PrintQueue, QueuedJob, RawJob, Scan, Scanner, ScannerSearch};
 
-use crate::jobs;
+use crate::jobs::{self, Sink};
 
 const NO_QUEUE: &str = "Antrean printer HP DeskJet 2300 tidak ditemukan. \
 Colok printer, tunggu Windows memasang driver, lalu coba lagi.";
@@ -54,12 +52,15 @@ pub fn request_usb_permission(_app: &AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-pub fn print_test_page(_app: &AppHandle, settings: &PrintSettings) -> Result<JobOutcome, String> {
-    let queue = printing_queue()?;
-    let job = jobs::test_page(settings)?;
-    let queued = valprinter_win::send_raw(&queue.name, "ValPrinter - halaman uji", &job.data)
-        .map_err(|e| e.to_string())?;
-    delivered(&queued, job.pages, settings.quality)
+/// Prints the job `make` produces. The first bytes open it, so a job that fails before that
+/// never shows up in the queue.
+pub fn print(
+    _app: &AppHandle,
+    title: &str,
+    quality: PrintQuality,
+    make: impl FnOnce(Sink) -> Result<u32, String>,
+) -> Result<JobOutcome, String> {
+    send(&printing_queue()?, title, quality, make)
 }
 
 pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, String> {
@@ -82,13 +83,32 @@ pub fn copy(_app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, Str
     let page = scan_page(&scan_settings)?;
     let scan = ScanImage::from_pixels(page.pixels, page.dpi).map_err(|e| e.to_string())?;
 
-    // The job opens only once the scan is in, and pages stream into it as they are encoded.
-    let mut job = RawJob::start(&queue.name, "ValPrinter - copy").map_err(|e| e.to_string())?;
-    let pages = jobs::copy(&print_settings, &scan, |bytes| {
+    send(
+        &queue,
+        "ValPrinter - copy",
+        print_settings.quality,
+        |sink| jobs::copy(&print_settings, &scan, sink),
+    )
+}
+
+/// Streams a job into `queue` as it is encoded and waits until the printer has it. If `make`
+/// fails, the job is deleted from the queue.
+fn send(
+    queue: &PrintQueue,
+    title: &str,
+    quality: PrintQuality,
+    make: impl FnOnce(Sink) -> Result<u32, String>,
+) -> Result<JobOutcome, String> {
+    let mut job = None;
+    let pages = make(&mut |bytes| {
+        let job = match &mut job {
+            Some(job) => job,
+            none => none.insert(RawJob::start(&queue.name, title).map_err(|e| e.to_string())?),
+        };
         job.write(bytes).map_err(|e| e.to_string())
     })?;
-    let queued = job.finish().map_err(|e| e.to_string())?;
-    delivered(&queued, pages, print_settings.quality)
+    let job = job.ok_or("tidak ada yang bisa dicetak")?;
+    delivered(&job.finish().map_err(|e| e.to_string())?, pages, quality)
 }
 
 /// Waits until the printer has taken `job`. The spooler accepts jobs for a printer that is

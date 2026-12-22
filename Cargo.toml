@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/valprinter-core",
+    "crates/valprinter-document",
     "crates/valprinter-usb",
     "crates/valprinter-win",
     "crates/valprinter-ui",
@@ -10,18 +11,20 @@ members = [
 ]
 default-members = [
     "crates/valprinter-core",
+    "crates/valprinter-document",
     "crates/valprinter-usb",
     "crates/valprinter-ui",
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.2.0"
 edition = "2024"
 repository = "https://github.com/felicidad126/valdotprinter"
 publish = false
 
 [workspace.dependencies]
 valprinter-core = { path = "crates/valprinter-core" }
+valprinter-document = { path = "crates/valprinter-document" }
 valprinter-usb = { path = "crates/valprinter-usb" }
 valprinter-win = { path = "crates/valprinter-win" }
 tauri-plugin-valprinter-usb = { path = "crates/tauri-plugin-valprinter-usb" }
@@ -35,4 +38,5 @@ log = "0.4"
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# Not "abort": a damaged file that crashes a decoder must not take the app down.
+panic = "unwind"

@@ -2,6 +2,7 @@
 //! `invoke`; opened in a plain browser it shows a preview without a printer.
 
 mod app;
+mod print;
 mod tauri;
 
 fn main() {

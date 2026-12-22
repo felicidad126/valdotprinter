@@ -1,84 +1,103 @@
 //! Platform-independent job building: pages in, printer bytes out.
 
 use valprinter_core::copy::{CopyPage, ScanImage};
-use valprinter_core::job::PrintSettings;
+use valprinter_core::job::{FileSettings, PrintSettings, parse_pages};
 use valprinter_core::pcl3gui::{Encoder, PageLayout};
 use valprinter_core::testpage;
+use valprinter_document::Document;
 
 /// Encoded bytes are handed on in pieces about this big, so a job streams to the printer
 /// instead of being held whole.
 const CHUNK: usize = 256 * 1024;
 
-/// A job ready for the printer.
-pub struct Job {
-    pub data: Vec<u8>,
-    pub pages: u32,
-}
+/// Takes a job's bytes as they are encoded.
+pub type Sink<'a> = &'a mut dyn FnMut(&[u8]) -> Result<(), String>;
 
-/// The test page, once per copy. Rows are drawn one at a time, so even at 600 dpi only the
-/// compressed job is held in memory (about 50 KB a page).
-pub fn test_page(settings: &PrintSettings) -> Result<Job, String> {
-    let mut data = Vec::new();
-    let pages = stream(
-        settings,
-        "ValPrinter - halaman uji",
-        testpage::render_row,
-        |bytes| {
-            data.extend_from_slice(bytes);
-            Ok(())
-        },
-    )?;
-    Ok(Job { data, pages })
-}
-
-/// A scanned page printed once per copy. The bytes go to `sink` as they are encoded: a
-/// photo-like page is several megabytes at 600 dpi. Returns the pages printed.
-#[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
-pub fn copy(
-    settings: &PrintSettings,
-    scan: &ScanImage,
-    sink: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<u32, String> {
-    let page = CopyPage::new(scan, &PageLayout::new(settings)).map_err(|e| e.to_string())?;
-    stream(
-        settings,
-        "ValPrinter - copy",
-        |_, y, row| page.render_row(y, row),
-        sink,
-    )
-}
-
-/// Encodes `settings.copies` pages, each drawn one row at a time by `render_row`, and
-/// passes the job to `sink` in pieces of about [`CHUNK`] bytes. Returns the pages encoded.
-fn stream(
-    settings: &PrintSettings,
-    name: &str,
-    mut render_row: impl FnMut(&PageLayout, u32, &mut [u8]),
-    mut sink: impl FnMut(&[u8]) -> Result<(), String>,
-) -> Result<u32, String> {
-    let mut encoder = Encoder::new(settings.clone(), name).map_err(|e| e.to_string())?;
-    let layout = *encoder.layout();
-    let mut out = Vec::with_capacity(CHUNK + layout.row_bytes() * 2);
-    let mut row = vec![0u8; layout.row_bytes()];
-
-    encoder.start_job(&mut out);
+/// The test page, once per copy. Returns the pages printed.
+pub fn test_page(settings: &PrintSettings, sink: Sink) -> Result<u32, String> {
+    let mut job = Job::start(settings, "ValPrinter - halaman uji", sink)?;
+    let layout = *job.encoder.layout();
     for _ in 0..settings.copies {
-        let mut page = encoder.begin_page(&mut out);
-        for y in 0..layout.height {
-            render_row(&layout, y, &mut row);
-            page.push_row(&row, &mut out).map_err(|e| e.to_string())?;
-            if out.len() >= CHUNK {
-                sink(&out)?;
-                out.clear();
+        job.page(|y, row| testpage::render_row(&layout, y, row))?;
+    }
+    job.finish()
+}
+
+/// The chosen pages of a file, the whole set once per copy. Returns the pages printed.
+pub fn file(
+    settings: &FileSettings,
+    document: &Document,
+    title: &str,
+    sink: Sink,
+) -> Result<u32, String> {
+    let pages = parse_pages(&settings.pages, document.pages()).map_err(|e| e.to_string())?;
+    let mut job = Job::start(&settings.print, title, sink)?;
+    let mut painter = document.painter(job.encoder.layout(), settings);
+    for _ in 0..settings.print.copies {
+        for &number in &pages {
+            let mut page = painter.page(number).map_err(|e| e.to_string())?;
+            job.page(|y, row| page.row(y, row))?;
+        }
+    }
+    job.finish()
+}
+
+/// A scanned page printed once per copy. A photo-like page is several megabytes at 600 dpi,
+/// hence the sink. Returns the pages printed.
+#[cfg_attr(not(any(windows, target_os = "android")), allow(dead_code))]
+pub fn copy(settings: &PrintSettings, scan: &ScanImage, sink: Sink) -> Result<u32, String> {
+    let page = CopyPage::new(scan, &PageLayout::new(settings)).map_err(|e| e.to_string())?;
+    let mut job = Job::start(settings, "ValPrinter - copy", sink)?;
+    for _ in 0..settings.copies {
+        job.page(|y, row| page.render_row(y, row))?;
+    }
+    job.finish()
+}
+
+/// Encodes pages drawn row by row and passes the job on in pieces of about [`CHUNK`] bytes.
+struct Job<'a> {
+    encoder: Encoder,
+    out: Vec<u8>,
+    row: Vec<u8>,
+    sink: Sink<'a>,
+}
+
+impl<'a> Job<'a> {
+    fn start(settings: &PrintSettings, title: &str, sink: Sink<'a>) -> Result<Self, String> {
+        let encoder = Encoder::new(settings.clone(), title).map_err(|e| e.to_string())?;
+        let row = vec![0u8; encoder.layout().row_bytes()];
+        let mut out = Vec::with_capacity(CHUNK + row.len() * 2);
+        encoder.start_job(&mut out);
+        Ok(Self {
+            encoder,
+            out,
+            row,
+            sink,
+        })
+    }
+
+    fn page(&mut self, mut render_row: impl FnMut(u32, &mut [u8])) -> Result<(), String> {
+        let height = self.encoder.layout().height;
+        let mut page = self.encoder.begin_page(&mut self.out);
+        for y in 0..height {
+            render_row(y, &mut self.row);
+            page.push_row(&self.row, &mut self.out)
+                .map_err(|e| e.to_string())?;
+            if self.out.len() >= CHUNK {
+                (self.sink)(&self.out)?;
+                self.out.clear();
             }
         }
-        encoder
-            .finish_page(page, &mut out)
-            .map_err(|e| e.to_string())?;
+        self.encoder
+            .finish_page(page, &mut self.out)
+            .map_err(|e| e.to_string())
     }
-    encoder.end_job(&mut out);
-    sink(&out)?;
-    Ok(encoder.pages())
+
+    fn finish(mut self) -> Result<u32, String> {
+        self.encoder.end_job(&mut self.out);
+        (self.sink)(&self.out)?;
+        Ok(self.encoder.pages())
+    }
 }
 
 #[cfg(test)]
@@ -98,11 +117,66 @@ mod tests {
             copies: 2,
             ..PrintSettings::default()
         };
-        let job = test_page(&settings).unwrap();
-        assert_eq!(job.pages, 2);
-        assert!(job.data.starts_with(b"\x1bE\x1b%-12345X@PJL"));
-        assert!(job.data.ends_with(b"\x1b*rC\x0c\x1bE\x1b%-12345X"));
-        assert_eq!(form_feeds(&job.data), 2);
+        let mut data = Vec::new();
+        let pages = test_page(&settings, &mut |bytes| {
+            data.extend_from_slice(bytes);
+            Ok(())
+        });
+        assert_eq!(pages, Ok(2));
+        assert!(data.starts_with(b"\x1bE\x1b%-12345X@PJL"));
+        assert!(data.ends_with(b"\x1b*rC\x0c\x1bE\x1b%-12345X"));
+        assert_eq!(form_feeds(&data), 2);
+    }
+
+    /// Two pages: a small mark on the first, nothing on the second.
+    const PDF: &[u8] = b"%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R>>endobj
+4 0 obj<</Length 18>>stream
+0 0 100 100 re f  
+endstream endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj
+trailer<</Root 1 0 R>>
+%%EOF";
+
+    #[test]
+    fn file_prints_the_chosen_pages_per_copy() {
+        let document = Document::open(PDF.to_vec()).unwrap();
+        let settings = |pages: &str, copies| FileSettings {
+            print: PrintSettings {
+                quality: PrintQuality::Draft,
+                copies,
+                ..PrintSettings::default()
+            },
+            pages: pages.into(),
+            ..FileSettings::default()
+        };
+        let print = |settings: &FileSettings| {
+            let mut data = Vec::new();
+            let pages = file(settings, &document, "ValPrinter - a.pdf", &mut |bytes| {
+                data.extend_from_slice(bytes);
+                Ok(())
+            })?;
+            assert_eq!(form_feeds(&data), pages as usize);
+            Ok::<_, String>((pages, data))
+        };
+        let (pages, all) = print(&settings("", 2)).unwrap();
+        assert_eq!(pages, 4);
+        assert!(all.starts_with(b"\x1bE\x1b%-12345X@PJL"));
+
+        // The mark is only on page 1.
+        let (_, marked) = print(&settings("1", 1)).unwrap();
+        let (_, blank) = print(&settings("2", 1)).unwrap();
+        assert!(
+            marked.len() > blank.len(),
+            "{} {}",
+            marked.len(),
+            blank.len()
+        );
+
+        let err = print(&settings("3", 1)).unwrap_err();
+        assert!(err.contains("halaman 3 tidak ada"), "{err}");
     }
 
     /// An A4 scan at 300 dpi: scanner-white across the top half, a fine texture below so
@@ -146,7 +220,7 @@ mod tests {
             ..PrintSettings::default()
         };
         let mut pieces = Vec::new();
-        let pages = copy(&settings, &half_dark_scan(), |bytes| {
+        let pages = copy(&settings, &half_dark_scan(), &mut |bytes| {
             pieces.push(bytes.to_vec());
             Ok(())
         })
@@ -170,7 +244,7 @@ mod tests {
             quality: PrintQuality::Draft,
             ..PrintSettings::default()
         };
-        let err = copy(&settings, &half_dark_scan(), |_| {
+        let err = copy(&settings, &half_dark_scan(), &mut |_| {
             calls += 1;
             Err("spooler: antrean penuh".into())
         })

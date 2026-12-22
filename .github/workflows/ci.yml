@@ -25,9 +25,9 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
-      - run: cargo clippy -p valprinter-core -p valprinter-usb --all-targets -- -D warnings
+      - run: cargo clippy -p valprinter-core -p valprinter-document -p valprinter-usb --all-targets -- -D warnings
       - run: cargo clippy -p valprinter-ui --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo test -p valprinter-core -p valprinter-usb
+      - run: cargo test -p valprinter-core -p valprinter-document -p valprinter-usb
 
   hpcups:
     name: Encoder vs hpcups (byte parity)

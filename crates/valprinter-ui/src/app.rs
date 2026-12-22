@@ -10,6 +10,7 @@ use valprinter_core::job::{
 };
 use valprinter_core::media::MediaSize;
 
+use crate::print::{PrintPanel, PrintState};
 use crate::tauri::{self, NoArgs};
 
 /// How often the status card looks at the printer again, so plugging the cable in or out
@@ -24,14 +25,9 @@ enum Tab {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-enum Notice {
+pub enum Notice {
     Done(String),
     Failed(String),
-}
-
-#[derive(Serialize)]
-struct PrintArgs<'a> {
-    settings: &'a PrintSettings,
 }
 
 #[derive(Serialize)]
@@ -50,6 +46,22 @@ pub fn App() -> impl IntoView {
     let (tab, set_tab) = signal(Tab::Print);
     let (notice, set_notice) = signal(None::<Notice>);
     let (busy, set_busy) = signal(false);
+    let files = PrintState::new(set_notice);
+
+    // A file dropped anywhere on the window is meant for printing. Without this the webview
+    // would leave the app and show the file itself.
+    window_event_listener(leptos::ev::dragover, |ev| ev.prevent_default());
+    window_event_listener(leptos::ev::drop, move |ev| {
+        ev.prevent_default();
+        let dropped = ev
+            .data_transfer()
+            .and_then(|data| data.files())
+            .and_then(|list| list.get(0));
+        if let Some(file) = dropped.filter(|_| !busy.get_untracked()) {
+            set_tab.set(Tab::Print);
+            files.load(file);
+        }
+    });
 
     let checking = StoredValue::new(false);
     let check = move || {
@@ -120,7 +132,7 @@ pub fn App() -> impl IntoView {
 
             <section class="panel">
                 {move || match tab.get() {
-                    Tab::Print => view! { <PrintPanel busy=busy run=run /> }.into_any(),
+                    Tab::Print => view! { <PrintPanel state=files busy=busy run=run /> }.into_any(),
                     Tab::Scan => view! { <ScanPanel busy=busy run=run /> }.into_any(),
                     Tab::Copy => view! { <CopyPanel busy=busy run=run /> }.into_any(),
                 }}
@@ -257,37 +269,6 @@ fn TabButton(
 }
 
 #[component]
-fn PrintPanel(
-    busy: ReadSignal<bool>,
-    run: impl Fn(Job) + Copy + Send + Sync + 'static,
-) -> impl IntoView {
-    let settings = RwSignal::new(PrintSettings::default());
-
-    let print_test = move |_| {
-        let current = settings.get_untracked();
-        run(Box::pin(async move {
-            match tauri::invoke::<JobOutcome>("print_test_page", &PrintArgs { settings: &current })
-                .await
-            {
-                Ok(out) => Notice::Done(format!("Terkirim {} halaman ke printer.", out.pages)),
-                Err(err) => Notice::Failed(err),
-            }
-        }));
-    };
-
-    view! {
-        <div class="form">
-            <MediaField value=Signal::derive(move || settings.get().media) on_change=move |m| settings.update(|s| s.media = m) />
-            <ColorField value=Signal::derive(move || settings.get().color) on_change=move |c| settings.update(|s| s.color = c) />
-            <QualityField value=Signal::derive(move || settings.get().quality) on_change=move |q| settings.update(|s| s.quality = q) />
-            <CopiesField value=Signal::derive(move || settings.get().copies) on_change=move |n| settings.update(|s| s.copies = n) />
-        </div>
-        <p class="hint">"Saat ini baru bisa mencetak halaman uji. Cetak file PDF dan gambar menyusul."</p>
-        <button class="primary" disabled=move || busy.get() on:click=print_test>"Cetak halaman uji"</button>
-    }
-}
-
-#[component]
 fn ScanPanel(
     busy: ReadSignal<bool>,
     run: impl Fn(Job) + Copy + Send + Sync + 'static,
@@ -383,10 +364,13 @@ fn CopyPanel(
     }
 }
 
-type Job = std::pin::Pin<Box<dyn std::future::Future<Output = Notice>>>;
+pub type Job = std::pin::Pin<Box<dyn std::future::Future<Output = Notice>>>;
 
 #[component]
-fn MediaField(value: Signal<MediaSize>, on_change: impl Fn(MediaSize) + 'static) -> impl IntoView {
+pub fn MediaField(
+    value: Signal<MediaSize>,
+    on_change: impl Fn(MediaSize) + 'static,
+) -> impl IntoView {
     let change = move |ev| {
         let label = event_target_value(&ev);
         if let Some(media) = MediaSize::ALL.into_iter().find(|m| m.label() == label) {
@@ -407,7 +391,10 @@ fn MediaField(value: Signal<MediaSize>, on_change: impl Fn(MediaSize) + 'static)
 }
 
 #[component]
-fn ColorField(value: Signal<ColorMode>, on_change: impl Fn(ColorMode) + 'static) -> impl IntoView {
+pub fn ColorField(
+    value: Signal<ColorMode>,
+    on_change: impl Fn(ColorMode) + 'static,
+) -> impl IntoView {
     let change = move |ev| {
         on_change(match event_target_value(&ev).as_str() {
             "grayscale" => ColorMode::Grayscale,
@@ -426,7 +413,7 @@ fn ColorField(value: Signal<ColorMode>, on_change: impl Fn(ColorMode) + 'static)
 }
 
 #[component]
-fn QualityField(
+pub fn QualityField(
     value: Signal<PrintQuality>,
     on_change: impl Fn(PrintQuality) + 'static,
 ) -> impl IntoView {
@@ -450,7 +437,7 @@ fn QualityField(
 }
 
 #[component]
-fn CopiesField(value: Signal<u16>, on_change: impl Fn(u16) + 'static) -> impl IntoView {
+pub fn CopiesField(value: Signal<u16>, on_change: impl Fn(u16) + 'static) -> impl IntoView {
     let change = move |ev| {
         if let Ok(n) = event_target_value(&ev).parse::<u16>() {
             on_change(n.clamp(1, PrintSettings::MAX_COPIES));

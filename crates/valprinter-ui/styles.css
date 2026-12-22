@@ -214,6 +214,11 @@ button.primary:disabled {
   cursor: progress;
 }
 
+button.ghost:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 button.ghost {
   justify-self: start;
   border: 1px solid var(--line);
@@ -226,6 +231,147 @@ button.ghost {
   margin: 0;
   color: var(--muted);
   font-size: 0.88rem;
+}
+
+.hidden {
+  display: none;
+}
+
+.drop {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 220px;
+  padding: 24px 16px;
+  text-align: center;
+  border: 2px dashed #8cc3d1;
+  border-radius: var(--radius);
+}
+
+.drop strong {
+  font-size: 1.15rem;
+}
+
+.with-touch {
+  display: none;
+}
+
+/* Tablets and phones have nothing to drag. */
+@media (pointer: coarse) {
+  .with-mouse {
+    display: none;
+  }
+  .with-touch {
+    display: block;
+  }
+}
+
+.drop p {
+  margin: 0 0 8px;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-name strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-name p {
+  margin: 2px 0 0;
+}
+
+.file button,
+.pager button {
+  flex: none;
+}
+
+.split {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (min-width: 640px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+.fields {
+  display: grid;
+  gap: 14px;
+}
+
+.fields .form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.fields .form select,
+.fields .form input {
+  width: 100%;
+  min-width: 0;
+}
+
+.preview-pane {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #ecebe5;
+}
+
+/* The sheet of paper. --side and --top are the margins the printer cannot reach. */
+.sheet {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%, 300px);
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(21, 23, 28, 0.18);
+}
+
+.sheet img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sheet p {
+  padding: 16px;
+  text-align: center;
+}
+
+.sheet::after {
+  content: "";
+  position: absolute;
+  inset: var(--top) var(--side);
+  border: 1px dashed #8cc3d1;
+  pointer-events: none;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pager p {
+  margin: 0;
+  text-align: center;
 }
 
 .notice {

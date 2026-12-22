@@ -1,0 +1,13 @@
+[package]
+name = "valprinter-document"
+description = "Turns PDF and image files into printable rows for ValPrinter."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+valprinter-core.workspace = true
+thiserror.workspace = true
+hayro = "0.10"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }

@@ -36,8 +36,17 @@ pub struct PageLayout {
 
 impl PageLayout {
     pub fn new(settings: &PrintSettings) -> Self {
-        let (pcl_size_id, page_w, page_h) = paper(settings.media);
         let (dpi, print_quality) = quality(settings.quality);
+        Self::at(settings, dpi, print_quality)
+    }
+
+    /// The same page at screen resolution, to show what will be printed.
+    pub fn preview(settings: &PrintSettings, dpi: u32) -> Self {
+        Self::at(settings, dpi, 0)
+    }
+
+    fn at(settings: &PrintSettings, dpi: u32, print_quality: i32) -> Self {
+        let (pcl_size_id, page_w, page_h) = paper(settings.media);
 
         // libcups: PageSize and ImagingBoundingBox truncate to whole points; cupsWidth and
         // cupsHeight round the exact printable size to whole pixels.
@@ -63,6 +72,11 @@ impl PageLayout {
                 ColorMode::Grayscale => 2,
             },
         }
+    }
+
+    /// The whole sheet in pixels: the printable area and the margins around it.
+    pub fn sheet(&self) -> (u32, u32) {
+        (self.width + 2 * self.left, self.height + 2 * self.top)
     }
 
     /// Bytes in one RGB row.
@@ -123,6 +137,14 @@ mod tests {
                 "{media:?} {q:?}"
             );
         }
+    }
+
+    #[test]
+    fn preview_has_the_printed_page_shape() {
+        let settings = PrintSettings::default();
+        let page = PageLayout::preview(&settings, 100);
+        assert_eq!((page.width, page.height, page.left), (804, 1146, 12));
+        assert_eq!(page.sheet(), (828, 1170));
     }
 
     #[test]

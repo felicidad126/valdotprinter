@@ -1,6 +1,7 @@
 //! ValPrinter app: Tauri shell around `valprinter-core`, with one backend per platform.
 
 mod commands;
+mod files;
 mod jobs;
 mod platform;
 
@@ -20,10 +21,17 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     builder
+        .manage(files::Files::default())
         .invoke_handler(tauri::generate_handler![
             commands::printer_status,
             commands::request_usb_permission,
             commands::print_test_page,
+            commands::file_start,
+            commands::file_add,
+            commands::file_open,
+            commands::file_close,
+            commands::file_preview,
+            commands::print_file,
             commands::scan,
             commands::copy,
         ])

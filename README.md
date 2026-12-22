@@ -7,22 +7,25 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Encoder cetak sudah jadi, halaman uji bisa dikirim, Scan dan Copy sudah tersambung di Windows dan Android. Sudah dicoba di printer asli lewat Windows:
+Cetak, Scan, dan Copy jalan di Windows dan Android. Sudah dicoba di printer asli lewat Windows:
 
 - **Scan:** berhasil sejak v0.1.2.
-- **Cetak dan Copy:** sampai v0.1.2 job hilang tanpa tercetak, padahal test page Windows keluar. v0.1.3 memakai datatype `XPS_PASS` untuk driver berbasis XPS, sesuai [dokumentasi Microsoft](https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript); belum diuji di printer asli. App sekarang juga membaca log PrintService Windows, karena job yang gagal di sana hilang dari antrean dengan status yang sama seperti job sukses.
+- **Halaman uji dan Copy:** berhasil sejak v0.1.3. Sebelumnya semua job hilang tanpa tercetak, karena driver berbasis XPS menolak data `RAW`; sekarang app memakai `XPS_PASS`, sesuai [dokumentasi Microsoft](https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript). App juga membaca log PrintService Windows, karena job yang gagal di sana hilang dari antrean dengan status yang sama seperti job sukses.
+- **Cetak PDF dan gambar:** baru di v0.2.0, belum diuji di printer asli.
 
 Android belum diuji.
 
 | Bagian | Windows | Android |
 | --- | --- | --- |
 | Status printer | Cari antrean HP di spooler dan scanner di WIA, tandai kalau offline, cek ulang tiap 5 detik | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
-| Cetak | Halaman uji: encoder PCL3 GUI lalu job langsung ke antrean printer | Halaman uji: encoder PCL3 GUI lalu kirim lewat `nusb` |
+| Cetak | PDF, gambar, dan halaman uji: encoder PCL3 GUI lalu job langsung ke antrean printer | Sama, dikirim lewat `nusb` |
 | Scan | WIA 2.0 lewat driver scan HP: PDF, JPEG, atau PNG, disimpan ke Documents\ValPrinter | LEDM lewat USB: PDF, JPEG, atau PNG, disimpan ke Pictures/ValPrinter (gambar) atau Download/ValPrinter (PDF) |
 | Copy | Scan WIA (BMP, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap ke antrean | Scan LEDM (JPEG, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap lewat USB |
 | Update | Plugin updater Tauri dari GitHub Releases | Cek `latest.json`, tawarkan APK baru (M4) |
 
 Di `valprinter-core`, encoder PCL3 GUI di-port dari hpcups (HPLIP): DeskJet 2300 menerima baris RGB dengan kompresi mode 10. Untuk piksel yang sama, hasilnya identik byte per byte dengan hpcups di Debian/Ubuntu; [`tools/hpcups-compare`](tools/hpcups-compare/compare.sh) mengecek itu di CI. Filter "Ernie" dari hpcups sengaja tidak dipakai (GPL-2.0, dan Debian/Ubuntu juga tidak memakainya). Klien scan LEDM (HTTP lewat USB, seperti backend SANE di HPLIP) juga ada di sini dan dites dengan printer tiruan; hasil JPEG dari printer dibungkus menjadi PDF tanpa kompres ulang, atau diubah ke PNG.
+
+Cetak menerima PDF, JPG, dan PNG (juga WebP, BMP, dan GIF), lewat tombol **Pilih file** atau diseret ke jendela app. Pratinjau memakai kode yang sama dengan hasil cetak, jadi posisi, skala, dan arahnya sama. PDF digambar oleh [hayro](https://github.com/LaurenzV/hayro) (Rust murni, sama di Windows dan Android), sepotong demi sepotong, jadi halaman 600 dpi tidak pernah utuh di memori. Halaman mendatar diputar otomatis, foto mengikuti orientasi EXIF, dan pilihan halaman seperti `1-3, 5` atau `8-1` (urutan terbalik) didukung. PDF berkata sandi ditolak dengan pesan yang jelas. Teks yang fontnya tidak disertakan di dalam PDF dicetak dengan font pengganti.
 
 Resolusi mengikuti PPD HPLIP untuk printer ini: Hemat tinta 300 dpi, Normal dan Terbaik 600 dpi. Grayscale memakai tinta hitam saja.
 
@@ -38,6 +41,7 @@ Copy memakai aturan mesin fotokopi: sudut kaca scanner adalah sudut kertas, ukur
 valdotprinter/
 ├─ crates/
 │  ├─ valprinter-core/               # model job, encoder PCL3 GUI, klien LEDM; tanpa I/O, bisa ke wasm
+│  ├─ valprinter-document/           # PDF dan gambar menjadi baris piksel siap cetak
 │  ├─ valprinter-usb/                # transport USB di atas nusb (Android lewat fd, Linux, WinUSB cadangan)
 │  ├─ valprinter-win/                # Windows: spooler untuk cetak, WIA untuk scan
 │  ├─ valprinter-ui/                 # UI Leptos (CSR), dibangun Trunk ke /dist
@@ -92,7 +96,7 @@ npm run android:build
 Tes logika printer:
 
 ```bash
-cargo test -p valprinter-core -p valprinter-usb
+cargo test -p valprinter-core -p valprinter-document -p valprinter-usb
 ```
 
 Tes backend Windows, dengan scanner WIA tiruan (di Windows):

@@ -2,7 +2,9 @@
 
 use tauri::AppHandle;
 use valprinter_core::device::PrinterStatus;
-use valprinter_core::job::{CopySettings, JobOutcome, PrintSettings, ScanOutcome, ScanSettings};
+use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
+
+use crate::jobs::Sink;
 
 const UNSUPPORTED: &str =
     "Fase 1 mendukung Windows dan Android. Device lain menyusul lewat Hub di Fase 2.";
@@ -17,7 +19,12 @@ pub fn request_usb_permission(_app: &AppHandle) -> Result<bool, String> {
     Err(UNSUPPORTED.into())
 }
 
-pub fn print_test_page(_app: &AppHandle, _settings: &PrintSettings) -> Result<JobOutcome, String> {
+pub fn print(
+    _app: &AppHandle,
+    _title: &str,
+    _quality: PrintQuality,
+    _make: impl FnOnce(Sink) -> Result<u32, String>,
+) -> Result<JobOutcome, String> {
     Err(UNSUPPORTED.into())
 }
 

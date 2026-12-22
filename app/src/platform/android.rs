@@ -8,11 +8,11 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_valprinter_usb::{UsbDevice, UsbHostExt};
 use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{self, Connection, PrinterStatus};
-use valprinter_core::job::{CopySettings, JobOutcome, PrintSettings, ScanOutcome, ScanSettings};
+use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
 use valprinter_core::scan_file;
 use valprinter_usb::Printer;
 
-use crate::jobs;
+use crate::jobs::{self, Sink};
 
 const DISPLAY_NAME: &str = "HP DeskJet 2300 series";
 
@@ -47,23 +47,39 @@ pub fn request_usb_permission(app: &AppHandle) -> Result<bool, String> {
         .map_err(|e| e.to_string())
 }
 
-pub fn print_test_page(app: &AppHandle, settings: &PrintSettings) -> Result<JobOutcome, String> {
-    let job = jobs::test_page(settings)?;
+/// Prints the job `make` produces, sending it as it is encoded.
+pub fn print(
+    app: &AppHandle,
+    _title: &str,
+    _quality: PrintQuality,
+    make: impl FnOnce(Sink) -> Result<u32, String>,
+) -> Result<JobOutcome, String> {
     let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
     let usb = app.usb_host();
     let fd = usb
         .open_fd(&device.device_name)
         .map_err(|e| e.to_string())?;
-    let result = (|| {
-        let printer = Printer::from_fd(fd).map_err(|e| e.to_string())?;
-        let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
-        channel.send(&job.data).map_err(print_error)
-    })();
+    let result = Printer::from_fd(fd)
+        .map_err(|e| e.to_string())
+        .and_then(|printer| send(&printer, make));
     let _ = usb.close(&device.device_name);
-    result?;
+    result
+}
+
+fn send(
+    printer: &Printer,
+    make: impl FnOnce(Sink) -> Result<u32, String>,
+) -> Result<JobOutcome, String> {
+    let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
+    let mut sent = 0u64;
+    let pages = make(&mut |bytes| {
+        channel.send(bytes).map_err(print_error)?;
+        sent += bytes.len() as u64;
+        Ok(())
+    })?;
     Ok(JobOutcome {
-        pages: job.pages,
-        bytes_sent: job.data.len() as u64,
+        pages,
+        bytes_sent: sent,
     })
 }
 
@@ -125,17 +141,7 @@ pub fn copy(app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, Stri
 
         // Same printer, same file descriptor: the scan's LEDM interface is released by now,
         // and the print interface takes the job as it is encoded.
-        let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
-        let mut sent = 0u64;
-        let pages = jobs::copy(&print_settings, &scan, |bytes| {
-            channel.send(bytes).map_err(print_error)?;
-            sent += bytes.len() as u64;
-            Ok(())
-        })?;
-        Ok(JobOutcome {
-            pages,
-            bytes_sent: sent,
-        })
+        send(&printer, |sink| jobs::copy(&print_settings, &scan, sink))
     })();
     let _ = usb.close(&device.device_name);
     result
