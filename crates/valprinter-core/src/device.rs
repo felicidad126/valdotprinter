@@ -11,7 +11,7 @@ pub const HP_VENDOR_ID: u16 = 0x03f0;
 /// question in the PRD.
 pub const DESKJET_2300_PRODUCT_ID: u16 = 0x3654;
 
-/// Name the Windows spooler and WIA give the device once HP's driver is installed.
+/// Name the Windows spooler gives the device once HP's driver is installed.
 pub const WINDOWS_MODEL_NAME: &str = "DeskJet 2300 series";
 
 /// USB interface triples (class, subclass, protocol) the printer exposes.
@@ -35,14 +35,18 @@ pub enum PrinterStatus {
     NotFound,
     /// Plugged in, but Android has not granted USB access yet.
     NeedsPermission { device_name: String },
-    /// Installed in Windows, but Windows marks it offline: unplugged, switched off, or set
-    /// to work offline. Jobs would wait in the queue instead of printing.
-    Offline { name: String },
-    /// Ready to print. `scan` says whether scanning is available on this device too, and
+    /// Installed in Windows, but jobs would wait in its queue instead of printing: the
+    /// printer is unplugged, switched off, set to work offline, or the queue is paused.
+    /// `reason` is for the user.
+    Offline { name: String, reason: String },
+    /// Ready to print. `detail` says what the printer is connected through (the Windows port
+    /// and driver), `scan` whether scanning is available on this device too, and
     /// `scan_problem` why it is not.
     Ready {
         name: String,
         connection: Connection,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
         scan: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scan_problem: Option<String>,
@@ -77,6 +81,7 @@ mod tests {
         let status = PrinterStatus::Ready {
             name: "DeskJet 2300 series".into(),
             connection: Connection::WindowsSpooler,
+            detail: Some("Port USB001".into()),
             scan: true,
             scan_problem: None,
         };

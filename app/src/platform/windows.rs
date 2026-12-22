@@ -1,13 +1,16 @@
 //! Windows: print through the HP queue as RAW, scan through WIA, copy as both in turn.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{Connection, PrinterStatus};
-use valprinter_core::job::{CopySettings, JobOutcome, PrintSettings, ScanOutcome, ScanSettings};
+use valprinter_core::job::{
+    CopySettings, JobOutcome, PrintQuality, PrintSettings, ScanOutcome, ScanSettings,
+};
 use valprinter_core::scan_file;
-use valprinter_win::{PrintQueue, RawJob, Scan};
+use valprinter_win::{PrintQueue, QueuedJob, RawJob, Scan, Scanner, ScannerSearch};
 
 use crate::jobs;
 
@@ -18,22 +21,22 @@ const OFFLINE: &str = "Windows menandai printer offline, jadi tidak ada yang aka
 Cek kabel USB dan daya printer. Jika sudah benar, buka antrean printer di Windows dan \
 matikan \"Use Printer Offline\".";
 
-const NO_SCANNER: &str = "Windows tidak melihat scanner HP. Cek kabel USB dan daya printer. \
-Jika sudah benar, pasang driver lengkap HP yang mencakup scan.";
+const PAUSED: &str = "Antrean printer ini sedang dijeda di Windows, jadi tidak ada yang akan \
+tercetak. Buka antrean printer di Windows, lalu pilih Resume.";
 
 pub fn printer_status(_app: &AppHandle) -> Result<PrinterStatus, String> {
     let Some(queue) = valprinter_win::find_deskjet_queue().map_err(|e| e.to_string())? else {
         return Ok(PrinterStatus::NotFound);
     };
-    if queue.is_offline() {
-        return Ok(PrinterStatus::Offline { name: queue.name });
+    if let Some(reason) = blocked(&queue).or(queue.is_offline().then_some(OFFLINE)) {
+        return Ok(PrinterStatus::Offline {
+            name: queue.name,
+            reason: reason.into(),
+        });
     }
-    let scan_problem = match valprinter_win::find_scanner() {
-        Ok(Some(_)) => None,
-        Ok(None) => Some(NO_SCANNER.to_string()),
-        Err(err) => Some(err.to_string()),
-    };
+    let scan_problem = find_scanner().err();
     Ok(PrinterStatus::Ready {
+        detail: Some(format!("Port {} · driver {}", queue.port, queue.driver)),
         name: queue.name,
         connection: Connection::WindowsSpooler,
         scan: scan_problem.is_none(),
@@ -49,12 +52,9 @@ pub fn request_usb_permission(_app: &AppHandle) -> Result<bool, String> {
 pub fn print_test_page(_app: &AppHandle, settings: &PrintSettings) -> Result<JobOutcome, String> {
     let queue = printing_queue()?;
     let job = jobs::test_page(settings)?;
-    let sent = valprinter_win::send_raw(&queue.name, "ValPrinter - halaman uji", &job.data)
+    let queued = valprinter_win::send_raw(&queue.name, "ValPrinter - halaman uji", &job.data)
         .map_err(|e| e.to_string())?;
-    Ok(JobOutcome {
-        pages: job.pages,
-        bytes_sent: sent,
-    })
+    delivered(&queued, job.pages, settings.quality)
 }
 
 pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, String> {
@@ -82,11 +82,37 @@ pub fn copy(_app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, Str
     let pages = jobs::copy(&print_settings, &scan, |bytes| {
         job.write(bytes).map_err(|e| e.to_string())
     })?;
-    let sent = job.finish().map_err(|e| e.to_string())?;
+    let queued = job.finish().map_err(|e| e.to_string())?;
+    delivered(&queued, pages, print_settings.quality)
+}
+
+/// Waits until the printer has taken `job`. The spooler accepts jobs for a printer that is
+/// not there, so only this makes "sent" true.
+fn delivered(job: &QueuedJob, pages: u32, quality: PrintQuality) -> Result<JobOutcome, String> {
+    // The printer takes a page's data about as fast as it prints it. Generous, because a
+    // slow page reported as stuck is worse than a stuck one reported late.
+    let per_page = match quality {
+        PrintQuality::Draft => 60,
+        PrintQuality::Normal => 90,
+        PrintQuality::Best => 240,
+    };
+    let limit = Duration::from_secs(30 + per_page * u64::from(pages));
+    job.wait(limit).map_err(|e| e.to_string())?;
     Ok(JobOutcome {
         pages,
-        bytes_sent: sent,
+        bytes_sent: job.bytes,
     })
+}
+
+/// Why `queue` would keep new jobs instead of printing them.
+fn blocked(queue: &PrintQueue) -> Option<&'static str> {
+    if queue.holds_jobs() {
+        Some(OFFLINE)
+    } else if queue.is_paused() {
+        Some(PAUSED)
+    } else {
+        None
+    }
 }
 
 /// The HP queue, if jobs sent to it now would print.
@@ -94,18 +120,38 @@ fn printing_queue() -> Result<PrintQueue, String> {
     let queue = valprinter_win::find_deskjet_queue()
         .map_err(|e| e.to_string())?
         .ok_or(NO_QUEUE)?;
-    if queue.holds_jobs() {
-        return Err(OFFLINE.into());
+    log::info!("printing on {queue:?}");
+    match blocked(&queue) {
+        Some(reason) => Err(reason.into()),
+        None => Ok(queue),
     }
-    Ok(queue)
+}
+
+/// The scanner, or why there is none to use.
+fn find_scanner() -> Result<Scanner, String> {
+    match valprinter_win::find_scanner().map_err(|e| e.to_string())? {
+        ScannerSearch::Found(scanner) => Ok(scanner),
+        ScannerSearch::Disconnected { name } => Err(format!(
+            "Driver scan {name} sudah terpasang, tapi Windows tidak melihat scannernya \
+             tersambung. Cek kabel USB dan daya printer, atau coba port USB lain."
+        )),
+        ScannerSearch::Missing { others } if others.is_empty() => Err(
+            "Windows tidak mengenal satu pun scanner. Cek kabel USB dan daya printer. Jika sudah \
+             benar, pasang driver lengkap HP yang mencakup scan."
+                .into(),
+        ),
+        ScannerSearch::Missing { others } => Err(format!(
+            "Windows tidak mengenal scanner DeskJet 2300, hanya: {}. Pasang driver lengkap HP \
+             yang mencakup scan.",
+            others.join(", ")
+        )),
+    }
 }
 
 fn scan_page(settings: &ScanSettings) -> Result<Scan, String> {
-    valprinter_win::find_scanner()
-        .and_then(|scanner| scanner.map(|s| s.scan(settings)).transpose())
+    find_scanner()
+        .and_then(|scanner| scanner.scan(settings).map_err(|e| e.to_string()))
         .inspect_err(|e| log::error!("{e}"))
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| NO_SCANNER.to_string())
 }
 
 /// `Documents\ValPrinter`, created on first use.

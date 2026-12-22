@@ -13,9 +13,9 @@ mod spooler;
 mod wia;
 
 #[cfg(windows)]
-pub use spooler::{PrintQueue, RawJob, find_deskjet_queue, list_queues, send_raw};
+pub use spooler::{PrintQueue, QueuedJob, RawJob, find_deskjet_queue, list_queues, send_raw};
 #[cfg(windows)]
-pub use wia::{Scan, Scanner, find_scanner};
+pub use wia::{Scan, Scanner, ScannerSearch, find_scanner};
 
 use thiserror::Error;
 
@@ -28,6 +28,16 @@ pub enum Error {
 
     #[error("spooler Windows: {0}")]
     Spooler(String),
+
+    /// The job is in the queue but the printer does not take it.
+    #[error(
+        "job sudah masuk antrean Windows, tapi belum sampai ke printer: {0}. Job masih di \
+         antrean; hapus dari sana jika tidak ingin tercetak nanti"
+    )]
+    Stuck(String),
+
+    #[error("job dihapus dari antrean Windows sebelum tercetak")]
+    Deleted,
 
     #[error("scanner WIA: {0}")]
     Scanner(String),

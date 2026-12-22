@@ -1,6 +1,12 @@
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::ERROR_INVALID_PARAMETER;
 use windows::Win32::Graphics::Printing::{
-    AbortPrinter, ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW,
-    OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W,
+    AbortPrinter, ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW, GetJobW,
+    JOB_INFO_1W, JOB_STATUS_BLOCKED_DEVQ, JOB_STATUS_COMPLETE, JOB_STATUS_DELETED,
+    JOB_STATUS_DELETING, JOB_STATUS_ERROR, JOB_STATUS_OFFLINE, JOB_STATUS_PAPEROUT,
+    JOB_STATUS_PAUSED, JOB_STATUS_PRINTED, JOB_STATUS_USER_INTERVENTION, OpenPrinterW,
+    PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W,
     StartDocPrinterW, StartPagePrinter, WritePrinter,
 };
 use windows::core::{HSTRING, PWSTR};
@@ -13,6 +19,8 @@ use crate::{Error, Result};
 const ATTRIBUTE_WORK_OFFLINE: u32 = 0x0000_0400;
 /// PRINTER_STATUS_OFFLINE
 const STATUS_OFFLINE: u32 = 0x0000_0080;
+/// PRINTER_STATUS_PAUSED
+const STATUS_PAUSED: u32 = 0x0000_0001;
 
 /// A Windows print queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +51,11 @@ impl PrintQueue {
     /// sets this by itself when a USB printer is unplugged.
     pub fn holds_jobs(&self) -> bool {
         self.attributes & ATTRIBUTE_WORK_OFFLINE != 0
+    }
+
+    /// Whether someone paused the queue in Windows. New jobs wait until it is resumed.
+    pub fn is_paused(&self) -> bool {
+        self.status & STATUS_PAUSED != 0
     }
 }
 
@@ -92,8 +105,8 @@ fn pick_deskjet(queues: Vec<PrintQueue>) -> Option<PrintQueue> {
         .min_by_key(|q| (q.is_offline(), !q.is_usb()))
 }
 
-/// Sends `data` to `queue` as one RAW job. Returns the number of bytes the spooler took.
-pub fn send_raw(queue: &str, doc_name: &str, data: &[u8]) -> Result<u64> {
+/// Puts `data` into `queue` as one RAW job.
+pub fn send_raw(queue: &str, doc_name: &str, data: &[u8]) -> Result<QueuedJob> {
     let mut job = RawJob::start(queue, doc_name)?;
     job.write(data)?;
     job.finish()
@@ -107,6 +120,7 @@ const WRITE_CHUNK: usize = 64 * 1024;
 /// deletes it from the queue, so a failed job does not print half a page.
 pub struct RawJob {
     queue: String,
+    id: u32,
     sent: u64,
     finished: bool,
     // Fields drop in order: the document ends before the printer handle closes.
@@ -129,11 +143,13 @@ impl RawJob {
             pOutputFile: PWSTR::null(),
             pDatatype: PWSTR(datatype.as_mut_ptr()),
         };
-        if unsafe { StartDocPrinterW(printer.0, 1, &info) } == 0 {
+        let id = unsafe { StartDocPrinterW(printer.0, 1, &info) };
+        if id == 0 {
             return Err(last_error("StartDocPrinter"));
         }
         let job = Self {
             queue: queue.to_string(),
+            id,
             sent: 0,
             finished: false,
             doc: OpenDoc(printer.0),
@@ -169,14 +185,24 @@ impl RawJob {
         Ok(())
     }
 
-    /// Ends the job and hands it to the printer. Returns the bytes the spooler took.
-    pub fn finish(mut self) -> Result<u64> {
+    /// Ends the job. It is now in the Windows queue, which says nothing about the printer
+    /// yet: see [`QueuedJob::wait`].
+    pub fn finish(mut self) -> Result<QueuedJob> {
         unsafe { EndPagePrinter(self.doc.0) }
             .ok()
             .map_err(|_| last_error("EndPagePrinter"))?;
         self.finished = true;
-        log::info!("sent {} bytes to {} as RAW", self.sent, self.queue);
-        Ok(self.sent)
+        log::info!(
+            "queued job {} on {}: {} bytes of RAW data",
+            self.id,
+            self.queue,
+            self.sent
+        );
+        Ok(QueuedJob {
+            queue: self.queue.clone(),
+            id: self.id,
+            bytes: self.sent,
+        })
     }
 }
 
@@ -190,6 +216,144 @@ impl Drop for RawJob {
             );
             let _ = unsafe { AbortPrinter(self.doc.0) };
         }
+    }
+}
+
+/// A finished job in the Windows queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedJob {
+    queue: String,
+    id: u32,
+    pub bytes: u64,
+}
+
+/// How often [`QueuedJob::wait`] looks at the job.
+const POLL: Duration = Duration::from_millis(500);
+/// How long a job may report a problem before it counts as stuck. Some pass by themselves.
+const PROBLEM_GRACE: Duration = Duration::from_secs(10);
+
+impl QueuedJob {
+    /// Waits until the printer has taken the whole job. Fails, leaving the job in the queue,
+    /// when it reports a problem that does not pass or is still there after `limit`.
+    pub fn wait(&self, limit: Duration) -> Result<()> {
+        let name = HSTRING::from(self.queue.as_str());
+        let mut handle = PRINTER_HANDLE::default();
+        unsafe { OpenPrinterW(&name, &mut handle, None) }
+            .map_err(|_| Error::NoQueue(self.queue.clone()))?;
+        let printer = OpenPrinter(handle);
+
+        let started = Instant::now();
+        let mut last = JobView::default();
+        let mut problem_since = None;
+        loop {
+            let Some(view) = job_view(&printer, self.id)? else {
+                // The spooler drops a job once it is through, and also when it is deleted.
+                if last.is_deleted() {
+                    return Err(Error::Deleted);
+                }
+                log::info!(
+                    "job {} left the queue after {:?}",
+                    self.id,
+                    started.elapsed()
+                );
+                return Ok(());
+            };
+            if view != last {
+                log::info!("job {}: {view:?}", self.id);
+            }
+            if view.is_done() {
+                return Ok(());
+            }
+            problem_since = view
+                .problem()
+                .map(|_| problem_since.unwrap_or_else(Instant::now));
+            let blocked = problem_since.is_some_and(|since| since.elapsed() >= PROBLEM_GRACE);
+            if blocked || started.elapsed() >= limit {
+                let reason = view.problem().unwrap_or_else(|| {
+                    format!(
+                        "printer tidak menerimanya selama {} detik",
+                        started.elapsed().as_secs()
+                    )
+                });
+                log::error!("job {} is stuck: {reason} ({view:?})", self.id);
+                return Err(Error::Stuck(reason));
+            }
+            last = view;
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+/// A job as the spooler describes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct JobView {
+    status: u32,
+    /// The driver's own words. They go before `status` when there are any.
+    text: String,
+}
+
+impl JobView {
+    fn is_deleted(&self) -> bool {
+        self.status & (JOB_STATUS_DELETING | JOB_STATUS_DELETED) != 0
+    }
+
+    fn is_done(&self) -> bool {
+        self.status & (JOB_STATUS_PRINTED | JOB_STATUS_COMPLETE) != 0
+    }
+
+    /// What keeps the job from printing, for the user.
+    fn problem(&self) -> Option<String> {
+        let reason = [
+            (JOB_STATUS_OFFLINE, "printer offline"),
+            (JOB_STATUS_PAPEROUT, "kertas habis"),
+            (
+                JOB_STATUS_USER_INTERVENTION,
+                "printer minta ditangani, cek lampu dan kertasnya",
+            ),
+            (JOB_STATUS_BLOCKED_DEVQ, "driver tidak bisa mencetaknya"),
+            (JOB_STATUS_PAUSED, "job dijeda"),
+            (JOB_STATUS_ERROR, "Windows gagal mengirimnya ke printer"),
+        ]
+        .into_iter()
+        .find(|(flag, _)| self.status & flag != 0)?
+        .1;
+        Some(match self.text.as_str() {
+            "" => reason.to_string(),
+            text => format!("{reason} ({text})"),
+        })
+    }
+}
+
+/// Reads a job. `None` when the queue no longer has it.
+fn job_view(printer: &OpenPrinter, id: u32) -> Result<Option<JobView>> {
+    let mut needed = 0u32;
+    // First call only reports the buffer size, or that the job is gone.
+    let _ = unsafe { GetJobW(printer.0, id, 1, None, &mut needed) };
+    if needed == 0 {
+        return job_gone();
+    }
+    // The strings can grow between the two calls, so leave some room. Backed by u64 because
+    // JOB_INFO_1W holds pointers.
+    let mut storage = vec![0u64; (needed as usize + 512).div_ceil(8)];
+    let bytes = unsafe {
+        std::slice::from_raw_parts_mut(storage.as_mut_ptr().cast::<u8>(), storage.len() * 8)
+    };
+    if !unsafe { GetJobW(printer.0, id, 1, Some(bytes), &mut needed) }.as_bool() {
+        return job_gone();
+    }
+    let info = unsafe { &*storage.as_ptr().cast::<JOB_INFO_1W>() };
+    Ok(Some(JobView {
+        status: info.Status,
+        text: wide(info.pStatus),
+    }))
+}
+
+/// `GetJob` calls the id of a job that has left the queue an invalid parameter.
+fn job_gone() -> Result<Option<JobView>> {
+    if windows::core::Error::from_thread().code() == ERROR_INVALID_PARAMETER.to_hresult() {
+        Ok(None)
+    } else {
+        Err(last_error("GetJob"))
     }
 }
 
@@ -232,6 +396,11 @@ fn last_error(call: &str) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::Graphics::Printing::{
+        PRINTER_ALL_ACCESS, PRINTER_CONTROL_PAUSE, PRINTER_CONTROL_RESUME, PRINTER_DEFAULTSW,
+        SetPrinterW,
+    };
+
     use super::*;
 
     fn queue(name: &str, port: &str, attributes: u32) -> PrintQueue {
@@ -265,6 +434,67 @@ mod tests {
         let picked = pick_deskjet(vec![other.clone(), left_behind.clone()]).unwrap();
         assert!(picked.is_offline() && picked.holds_jobs());
         assert_eq!(pick_deskjet(vec![other]), None);
+    }
+
+    #[test]
+    fn a_stuck_job_says_why() {
+        let view = |status, text: &str| JobView {
+            status,
+            text: text.into(),
+        };
+        // Spooling and printing are not problems.
+        assert_eq!(view(0x08 | 0x10, "").problem(), None);
+        assert_eq!(view(0x10 | 0x40, "").problem().unwrap(), "kertas habis");
+        // A job on an unplugged printer is both in error and offline; offline says more.
+        assert_eq!(view(0x02 | 0x20, "").problem().unwrap(), "printer offline");
+        assert_eq!(
+            view(0x02, "Error 0x4F").problem().unwrap(),
+            "Windows gagal mengirimnya ke printer (Error 0x4F)"
+        );
+        assert!(view(0x80, "").is_done() && view(0x1000, "").is_done());
+        assert!(view(0x04, "").is_deleted() && !view(0x10, "").is_done());
+    }
+
+    /// Needs a queue that throws its jobs away. CI makes one; see ci.yml.
+    #[test]
+    #[ignore = "needs the queue in VALPRINTER_TEST_QUEUE"]
+    fn follows_a_job_through_a_real_queue() {
+        let name = std::env::var("VALPRINTER_TEST_QUEUE").unwrap();
+        let find = || {
+            list_queues()
+                .unwrap()
+                .into_iter()
+                .find(|q| q.name == name)
+                .unwrap()
+        };
+        println!("{:?}", find());
+
+        let job = send_raw(&name, "ValPrinter - tes", &[0u8; 100_000]).unwrap();
+        assert_eq!(job.bytes, 100_000);
+        job.wait(Duration::from_secs(60)).unwrap();
+
+        control(&name, PRINTER_CONTROL_PAUSE);
+        assert!(find().is_paused());
+        let job = send_raw(&name, "ValPrinter - tes", b"x").unwrap();
+        let stuck = job.wait(Duration::from_secs(3)).unwrap_err().to_string();
+        println!("{stuck}");
+        assert!(stuck.contains("antrean Windows"), "{stuck}");
+
+        control(&name, PRINTER_CONTROL_RESUME);
+        job.wait(Duration::from_secs(60)).unwrap();
+        assert!(!find().is_paused());
+    }
+
+    fn control(queue: &str, command: u32) {
+        let access = PRINTER_DEFAULTSW {
+            pDatatype: PWSTR::null(),
+            pDevMode: std::ptr::null_mut(),
+            DesiredAccess: PRINTER_ALL_ACCESS,
+        };
+        let mut handle = PRINTER_HANDLE::default();
+        unsafe { OpenPrinterW(&HSTRING::from(queue), &mut handle, Some(&access)) }.unwrap();
+        let printer = OpenPrinter(handle);
+        unsafe { SetPrinterW(printer.0, 0, None, command) }.unwrap();
     }
 
     #[test]

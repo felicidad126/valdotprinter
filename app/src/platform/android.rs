@@ -35,6 +35,7 @@ pub fn printer_status(app: &AppHandle) -> Result<PrinterStatus, String> {
             // LEDM over the printer's own USB interface; nothing else to install.
             scan: true,
             scan_problem: None,
+            detail: None,
         },
     })
 }

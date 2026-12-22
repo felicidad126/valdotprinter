@@ -160,7 +160,7 @@ fn StatusCard(
                     </div>
                 }
                 .into_any(),
-                Some(Ok(PrinterStatus::Ready { name, connection, scan, scan_problem })) => {
+                Some(Ok(PrinterStatus::Ready { name, connection, detail, scan, scan_problem })) => {
                     let via = match connection {
                         Connection::WindowsSpooler => "Antrean printer Windows · data RAW",
                         Connection::AndroidUsbHost => "Kabel USB langsung",
@@ -172,6 +172,7 @@ fn StatusCard(
                             <div>
                                 <strong>"Siap · " {name}</strong>
                                 <p class="muted">{via} " · " {scan_text}</p>
+                                {detail.map(|text| view! { <p class="muted">{text}</p> })}
                                 {scan_problem.map(|text| view! { <p class="muted">{text}</p> })}
                             </div>
                         </div>
@@ -189,12 +190,12 @@ fn StatusCard(
                     <button class="primary" on:click=ask_permission>"Izinkan akses USB"</button>
                 }
                 .into_any(),
-                Some(Ok(PrinterStatus::Offline { name })) => view! {
+                Some(Ok(PrinterStatus::Offline { name, reason })) => view! {
                     <div class="row">
                         <span class="dot warn"></span>
                         <div>
-                            <strong>"Offline · " {name}</strong>
-                            <p class="muted">"Windows menandai printer ini offline. Cek kabel USB dan nyalakan printernya."</p>
+                            <strong>"Belum bisa mencetak · " {name}</strong>
+                            <p class="muted">{reason}</p>
                         </div>
                     </div>
                 }
@@ -281,7 +282,7 @@ fn PrintPanel(
             <QualityField value=Signal::derive(move || settings.get().quality) on_change=move |q| settings.update(|s| s.quality = q) />
             <CopiesField value=Signal::derive(move || settings.get().copies) on_change=move |n| settings.update(|s| s.copies = n) />
         </div>
-        <p class="hint">"Cetak file PDF dan gambar menyusul di milestone M1, setelah encoder PCL3 GUI selesai."</p>
+        <p class="hint">"Saat ini baru bisa mencetak halaman uji. Cetak file PDF dan gambar menyusul."</p>
         <button class="primary" disabled=move || busy.get() on:click=print_test>"Cetak halaman uji"</button>
     }
 }

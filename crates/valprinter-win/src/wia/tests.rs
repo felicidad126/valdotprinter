@@ -421,11 +421,27 @@ fn closest_valid_value() {
     assert_eq!(Valid::new(0, &[1, 2, 3, 4]).closest(300), 300);
 }
 
+#[test]
+fn knows_the_deskjet_by_name_or_usb_ids() {
+    let device = |name: &str, pnp_id: &str| Device {
+        name: name.into(),
+        id: String::new(),
+        pnp_id: pnp_id.into(),
+    };
+    assert!(device("HP DeskJet 2300 series", "").is_deskjet());
+    assert!(device("HP DJ 2300 series", "").is_deskjet());
+    let path = r"\\?\usb#vid_03f0&pid_3654&mi_00#6&1a2b3c&0&0000#{6bdd1fc6}";
+    assert!(device("HP Scan", path).is_deskjet());
+    assert!(!device("HP Scan", "").is_deskjet());
+    assert!(!device("HP DeskJet 2700 series", r"\\?\usb#vid_03f0&pid_0001").is_deskjet());
+    assert!(!device("Canon LiDE 2300", "").is_deskjet());
+}
+
 /// No DeskJet here, but this really talks to the WIA service of the Windows it runs on.
 #[test]
 fn asks_the_real_wia_service() {
     match find_scanner() {
-        Ok(scanner) => println!("WIA answered: {scanner:?}"),
+        Ok(answer) => println!("WIA answered: {answer:?}"),
         Err(err) => println!("WIA is not available: {err}"),
     }
 }

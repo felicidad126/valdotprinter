@@ -13,9 +13,10 @@ mod transfer;
 
 use windows::Win32::Devices::ImageAcquisition::{
     IWiaDevMgr2, IWiaItem2, IWiaPropertyStorage, IWiaTransfer, WIA_CATEGORY_FLATBED,
-    WIA_DATA_COLOR, WIA_DATA_GRAYSCALE, WIA_DEVINFO_ENUM_LOCAL, WIA_DIP_DEV_ID, WIA_DIP_DEV_NAME,
-    WIA_ERROR_BUSY, WIA_ERROR_COVER_OPEN, WIA_ERROR_DEVICE_COMMUNICATION, WIA_ERROR_DEVICE_LOCKED,
-    WIA_ERROR_EXCEPTION_IN_DRIVER, WIA_ERROR_GENERAL_ERROR, WIA_ERROR_INCORRECT_HARDWARE_SETTING,
+    WIA_DATA_COLOR, WIA_DATA_GRAYSCALE, WIA_DEVINFO_ENUM_ALL, WIA_DEVINFO_ENUM_LOCAL,
+    WIA_DIP_DEV_ID, WIA_DIP_DEV_NAME, WIA_DIP_PNP_ID, WIA_ERROR_BUSY, WIA_ERROR_COVER_OPEN,
+    WIA_ERROR_DEVICE_COMMUNICATION, WIA_ERROR_DEVICE_LOCKED, WIA_ERROR_EXCEPTION_IN_DRIVER,
+    WIA_ERROR_GENERAL_ERROR, WIA_ERROR_INCORRECT_HARDWARE_SETTING,
     WIA_ERROR_INVALID_DRIVER_RESPONSE, WIA_ERROR_OFFLINE, WIA_ERROR_USER_INTERVENTION,
     WIA_ERROR_WARMING_UP, WIA_INTENT_IMAGE_TYPE_COLOR, WIA_INTENT_IMAGE_TYPE_GRAYSCALE,
     WIA_IPA_DATATYPE, WIA_IPA_FORMAT, WIA_IPA_TYMED, WIA_IPS_CUR_INTENT, WIA_IPS_XEXTENT,
@@ -29,7 +30,7 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{BSTR, HRESULT, Interface};
 
-use valprinter_core::device::WINDOWS_MODEL_NAME;
+use valprinter_core::device::{DESKJET_2300_PRODUCT_ID, HP_VENDOR_ID};
 use valprinter_core::job::{ColorMode, ScanSettings};
 use valprinter_core::media::MediaSize;
 use valprinter_core::scan_file::{Pixels, bmp, jpeg};
@@ -53,29 +54,84 @@ pub struct Scan {
     pub dpi: u32,
 }
 
-/// Finds the DeskJet 2300's scanner among the connected ones. `None` means the HP scan
-/// driver is not installed or the printer is unplugged. This only reads WIA's device list
-/// and does not open the scanner, so it is safe to call while a scan runs.
-pub fn find_scanner() -> Result<Option<Scanner>> {
+/// What WIA knows about the DeskJet 2300's scanner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScannerSearch {
+    Found(Scanner),
+    /// The scan driver is installed, but Windows does not see the scanner connected.
+    Disconnected {
+        name: String,
+    },
+    /// WIA does not know the scanner at all. `others` names the scanners it does know.
+    Missing {
+        others: Vec<String>,
+    },
+}
+
+/// Looks for the DeskJet 2300's scanner. This only reads WIA's device lists and does not
+/// open the scanner, so it is safe to call while a scan runs.
+pub fn find_scanner() -> Result<ScannerSearch> {
     let _com = Apartment::enter()?;
+    let connected = list_devices(WIA_DEVINFO_ENUM_LOCAL)?;
+    if let Some(scanner) = connected.iter().find(|d| d.is_deskjet()) {
+        return Ok(ScannerSearch::Found(Scanner {
+            name: scanner.name.clone(),
+            id: scanner.id.clone(),
+        }));
+    }
+    // This list also has installed scanners that are not connected right now, which tells a
+    // missing driver from a cable that does not get through.
+    let known = list_devices(WIA_DEVINFO_ENUM_ALL)?;
+    log::debug!("no DeskJet scanner; connected: {connected:?}, known: {known:?}");
+    Ok(match known.iter().find(|d| d.is_deskjet()) {
+        Some(device) => ScannerSearch::Disconnected {
+            name: device.name.clone(),
+        },
+        None => ScannerSearch::Missing {
+            others: known.into_iter().map(|d| d.name).collect(),
+        },
+    })
+}
+
+/// An entry of WIA's device list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Device {
+    name: String,
+    id: String,
+    /// Windows' hardware path, with the USB ids of a USB scanner. Empty if WIA has none.
+    pnp_id: String,
+}
+
+impl Device {
+    /// The name comes from the driver's INF file and need not be the print queue's, so a
+    /// shortened one ("HP DJ 2300 series") or the printer's USB ids count too.
+    fn is_deskjet(&self) -> bool {
+        let name = self.name.to_uppercase();
+        let usb_ids = format!("VID_{HP_VENDOR_ID:04X}&PID_{DESKJET_2300_PRODUCT_ID:04X}");
+        name.contains("2300") && (name.contains("DESKJET") || name.contains("DJ"))
+            || self.pnp_id.to_uppercase().contains(&usb_ids)
+    }
+}
+
+fn list_devices(which: u32) -> Result<Vec<Device>> {
     let step = failed("membaca daftar scanner");
-    let devices = match unsafe { manager()?.EnumDeviceInfo(WIA_DEVINFO_ENUM_LOCAL as i32) } {
-        Err(err) if err.code() == WIA_S_NO_DEVICE_AVAILABLE => return Ok(None),
-        devices => devices.map_err(&step)?,
+    let list = match unsafe { manager()?.EnumDeviceInfo(which as i32) } {
+        Err(err) if err.code() == WIA_S_NO_DEVICE_AVAILABLE => return Ok(Vec::new()),
+        list => list.map_err(&step)?,
     };
+    let mut devices = Vec::new();
     loop {
         let (mut device, mut fetched) = (None, 0);
-        unsafe { devices.Next(1, &mut device, &mut fetched) }.map_err(&step)?;
+        unsafe { list.Next(1, &mut device, &mut fetched) }.map_err(&step)?;
         let Some(device) = device else {
-            return Ok(None);
+            return Ok(devices);
         };
         let props = Props(&device);
-        let name = props.string(WIA_DIP_DEV_NAME).map_err(&step)?;
-        if name.contains(WINDOWS_MODEL_NAME) {
-            let id = props.string(WIA_DIP_DEV_ID).map_err(&step)?;
-            return Ok(Some(Scanner { name, id }));
-        }
-        log::debug!("WIA device {name:?} is not the DeskJet 2300");
+        devices.push(Device {
+            name: props.string(WIA_DIP_DEV_NAME).map_err(&step)?,
+            id: props.string(WIA_DIP_DEV_ID).map_err(&step)?,
+            pnp_id: props.string(WIA_DIP_PNP_ID).unwrap_or_default(),
+        });
     }
 }
 

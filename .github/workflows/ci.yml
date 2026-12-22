@@ -59,6 +59,19 @@ jobs:
       - run: cargo clippy -p valprinter-win -p valprinter-app --all-targets -- -D warnings
       # The output shows what the runner's own spooler and WIA service answer.
       - run: cargo test -p valprinter-win -p valprinter-app -- --show-output
+      # A queue on the NUL port takes jobs and throws them away, so the test can follow real
+      # jobs through a real spooler, and pause the queue to get one stuck.
+      - name: Follow jobs through a real print queue
+        shell: pwsh
+        env:
+          VALPRINTER_TEST_QUEUE: ValPrinter test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-PrinterDriver -Name 'Generic / Text Only'
+          if (-not (Get-PrinterPort -Name 'NUL:' -ErrorAction SilentlyContinue)) { Add-PrinterPort -Name 'NUL:' }
+          Add-Printer -Name $env:VALPRINTER_TEST_QUEUE -DriverName 'Generic / Text Only' -PortName 'NUL:'
+          cargo test -p valprinter-win -- --ignored --nocapture
+          exit $LASTEXITCODE
 
   android:
     name: Android APK (debug build)
