@@ -100,10 +100,12 @@ jobs:
           $log = "$env:LOCALAPPDATA\io.github.felicidad126.valprinter\logs"
           function Wait-Log($text) {
             foreach ($i in 1..60) {
-              if (Select-String -Path "$log\*.log" -Pattern $text -Quiet -ErrorAction SilentlyContinue) { return }
+              # The folder is not there before the app has started.
+              $files = if (Test-Path $log) { Get-ChildItem $log -Filter *.log }
+              if ($files | Select-String -Pattern $text -Quiet) { return }
               Start-Sleep 1
             }
-            Get-Content "$log\*.log" -ErrorAction SilentlyContinue | Out-Host
+            $files | Get-Content | Out-Host
             throw "the log never said: $text"
           }
           $pdf = "$env:RUNNER_TEMP\surat uji.pdf"
