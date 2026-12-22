@@ -21,6 +21,7 @@ valprinter-document.workspace = true
 tauri-plugin-valprinter-usb.workspace = true
 tauri = { version = "2.13", features = [] }
 tauri-plugin-log = "2.10"
+tauri-plugin-opener = "2.7"
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
@@ -28,6 +29,7 @@ base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 valprinter-win.workspace = true
+tauri-plugin-single-instance = "2.5"
 
 [target.'cfg(target_os = "android")'.dependencies]
 valprinter-usb.workspace = true

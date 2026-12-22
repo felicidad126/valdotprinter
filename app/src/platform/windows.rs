@@ -1,16 +1,18 @@
 //! Windows: print through the HP queue in printer language, scan through WIA, copy as both in turn.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{Connection, PrinterStatus};
 use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
 use valprinter_core::scan_file;
 use valprinter_win::{PrintQueue, QueuedJob, RawJob, Scan, Scanner, ScannerSearch};
 
-use crate::jobs::{self, Sink};
+use crate::jobs::{self, Control, Sheets};
 
 const NO_QUEUE: &str = "Antrean printer HP DeskJet 2300 tidak ditemukan. \
 Colok printer, tunggu Windows memasang driver, lalu coba lagi.";
@@ -52,15 +54,16 @@ pub fn request_usb_permission(_app: &AppHandle) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Prints the job `make` produces. The first bytes open it, so a job that fails before that
-/// never shows up in the queue.
+/// Prints `count` sheets.
 pub fn print(
     _app: &AppHandle,
     title: &str,
     quality: PrintQuality,
-    make: impl FnOnce(Sink) -> Result<u32, String>,
+    count: u32,
+    control: &Control,
+    sheets: &Sheets,
 ) -> Result<JobOutcome, String> {
-    send(&printing_queue()?, title, quality, make)
+    send(&printing_queue()?, title, quality, count, control, sheets)
 }
 
 pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, String> {
@@ -73,60 +76,168 @@ pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, Str
     Ok(ScanOutcome {
         path: path.display().to_string(),
         pages: 1,
+        open: Some(path.display().to_string()),
     })
 }
 
-pub fn copy(_app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, String> {
+pub fn scan_folder(app: &AppHandle) -> String {
+    scans_folder(app).map_or_else(|e| e, |folder| folder.display().to_string())
+}
+
+pub fn open_scan_folder(app: &AppHandle) -> Result<(), String> {
+    open(app, &scans_folder(app)?.display().to_string())
+}
+
+/// Opens a scan in the program Windows uses for its kind.
+pub fn open(app: &AppHandle, path: &str) -> Result<(), String> {
+    app.opener()
+        .open_path(path, None::<&str>)
+        .map_err(|e| format!("{path} tidak bisa dibuka: {e}"))
+}
+
+/// The file another program asked to open with ValPrinter, as name and content.
+pub fn incoming(app: &AppHandle) -> Result<Option<(String, Vec<u8>)>, String> {
+    let Some(path) = app.state::<Incoming>().take() else {
+        return Ok(None);
+    };
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some((name, bytes))),
+        Err(err) => Err(format!("{name} tidak bisa dibaca: {err}")),
+    }
+}
+
+/// The path from "Open with", until the screen fetches it.
+#[derive(Default)]
+pub struct Incoming(Mutex<Option<PathBuf>>);
+
+impl Incoming {
+    /// Takes the command line of a start of the app: the program, then maybe a file.
+    pub fn put(&self, arguments: impl IntoIterator<Item = String>, folder: &Path) {
+        let file = arguments
+            .into_iter()
+            .skip(1)
+            .map(|argument| folder.join(argument))
+            .find(|path| path.is_file());
+        if file.is_some() {
+            *self.slot() = file;
+        }
+    }
+
+    fn take(&self) -> Option<PathBuf> {
+        self.slot().take()
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub fn copy(
+    _app: &AppHandle,
+    settings: &CopySettings,
+    control: &Control,
+) -> Result<JobOutcome, String> {
     // Check the printer before the scan, so a missing one is not found out a minute later.
     let queue = printing_queue()?;
     let (scan_settings, print_settings) = copy::plan(settings);
     let page = scan_page(&scan_settings)?;
     let scan = ScanImage::from_pixels(page.pixels, page.dpi).map_err(|e| e.to_string())?;
 
+    if control.is_cancelled() {
+        return Ok(JobOutcome {
+            pages: 0,
+            bytes_sent: 0,
+            cancelled: true,
+        });
+    }
     send(
         &queue,
-        "ValPrinter - copy",
+        jobs::COPY,
         print_settings.quality,
-        |sink| jobs::copy(&print_settings, &scan, sink),
+        u32::from(print_settings.copies),
+        control,
+        &|sheets, control, sink| jobs::copy(&print_settings, &scan, sheets, control, sink),
     )
 }
 
-/// Streams a job into `queue` as it is encoded and waits until the printer has it. If `make`
-/// fails, the job is deleted from the queue.
+/// Sends every sheet as a job of its own and waits until the printer has it before the next.
+/// That is what makes the page count true and a cancel clean: the sheet under way comes out
+/// whole and the rest never reaches the queue.
 fn send(
     queue: &PrintQueue,
     title: &str,
     quality: PrintQuality,
-    make: impl FnOnce(Sink) -> Result<u32, String>,
+    count: u32,
+    control: &Control,
+    sheets: &Sheets,
 ) -> Result<JobOutcome, String> {
+    // The printer takes a page's data about as fast as it prints it. Generous, because a
+    // slow page reported as stuck is worse than a stuck one reported late.
+    let limit = Duration::from_secs(match quality {
+        PrintQuality::Draft => 90,
+        PrintQuality::Normal => 120,
+        PrintQuality::Best => 270,
+    });
+    let mut outcome = JobOutcome {
+        pages: 0,
+        bytes_sent: 0,
+        cancelled: false,
+    };
+    let mut last: Option<QueuedJob> = None;
+    for sheet in 0..count {
+        if control.is_cancelled() {
+            outcome.cancelled = true;
+            break;
+        }
+        let title = match count {
+            1 => title.to_string(),
+            _ => format!("{title} ({}/{count})", sheet + 1),
+        };
+        let job = queue_sheet(queue, &title, sheet as usize, sheets)?;
+        match job.leave_queue(limit, control.cancel_flag()) {
+            Err(valprinter_win::Error::Cancelled) => {
+                outcome.cancelled = true;
+                break;
+            }
+            left => left.map_err(|e| e.to_string())?,
+        }
+        // Windows may log a failure late, so the sheet before is looked at again.
+        if last.iter().chain([&job]).any(QueuedJob::was_dropped) {
+            return Err(valprinter_win::Error::Dropped.to_string());
+        }
+        outcome.pages += 1;
+        outcome.bytes_sent += job.bytes;
+        control.page_done();
+        last = Some(job);
+    }
+    if let Some(job) = last {
+        job.confirm().map_err(|e| e.to_string())?;
+    }
+    Ok(outcome)
+}
+
+/// Puts one sheet into the queue. If encoding it fails, nothing stays there.
+fn queue_sheet(
+    queue: &PrintQueue,
+    title: &str,
+    sheet: usize,
+    sheets: &Sheets,
+) -> Result<QueuedJob, String> {
     let mut job = None;
-    let pages = make(&mut |bytes| {
+    // A control of its own: a cancel takes effect between sheets, not inside one.
+    sheets(sheet..sheet + 1, &Control::default(), &mut |bytes| {
         let job = match &mut job {
             Some(job) => job,
             none => none.insert(RawJob::start(&queue.name, title).map_err(|e| e.to_string())?),
         };
         job.write(bytes).map_err(|e| e.to_string())
     })?;
-    let job = job.ok_or("tidak ada yang bisa dicetak")?;
-    delivered(&job.finish().map_err(|e| e.to_string())?, pages, quality)
-}
-
-/// Waits until the printer has taken `job`. The spooler accepts jobs for a printer that is
-/// not there, so only this makes "sent" true.
-fn delivered(job: &QueuedJob, pages: u32, quality: PrintQuality) -> Result<JobOutcome, String> {
-    // The printer takes a page's data about as fast as it prints it. Generous, because a
-    // slow page reported as stuck is worse than a stuck one reported late.
-    let per_page = match quality {
-        PrintQuality::Draft => 60,
-        PrintQuality::Normal => 90,
-        PrintQuality::Best => 240,
-    };
-    let limit = Duration::from_secs(30 + per_page * u64::from(pages));
-    job.wait(limit).map_err(|e| e.to_string())?;
-    Ok(JobOutcome {
-        pages,
-        bytes_sent: job.bytes,
-    })
+    job.ok_or("tidak ada yang bisa dicetak")?
+        .finish()
+        .map_err(|e| e.to_string())
 }
 
 /// Why `queue` would keep new jobs instead of printing them.
@@ -201,4 +312,32 @@ fn new_scan_path(folder: &Path, extension: &str) -> PathBuf {
         n += 1;
     }
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_with_hands_over_the_file() {
+        let folder = std::env::temp_dir();
+        let name = format!("valprinter uji {}.pdf", std::process::id());
+        let file = folder.join(&name);
+        std::fs::write(&file, b"%PDF").unwrap();
+        let start = |argument: String| vec![r"C:\ValPrinter.exe".to_string(), argument];
+
+        // Explorer gives the full path; a command line may give one from its own folder.
+        let incoming = Incoming::default();
+        incoming.put(start(file.display().to_string()), Path::new(r"C:\"));
+        assert_eq!(incoming.take(), Some(file.clone()));
+        incoming.put(start(name), &folder);
+        assert_eq!(incoming.take(), Some(file.clone()));
+        assert_eq!(incoming.take(), None);
+
+        // A plain second start, or an option, is no file.
+        incoming.put(vec![r"C:\ValPrinter.exe".to_string()], &folder);
+        incoming.put(start("--flag".into()), &folder);
+        assert_eq!(incoming.take(), None);
+        std::fs::remove_file(file).unwrap();
+    }
 }

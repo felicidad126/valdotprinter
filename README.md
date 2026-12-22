@@ -7,25 +7,29 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Cetak, Scan, dan Copy jalan di Windows dan Android. Sudah dicoba di printer asli lewat Windows:
+Cetak PDF dan gambar, Scan, dan Copy sudah terbukti di printer asli (Ink Advantage 2335), dari laptop Windows dan dari MatePad 11.5 dengan HarmonyOS 4.2 (v0.2.0).
 
-- **Scan:** berhasil sejak v0.1.2.
-- **Halaman uji dan Copy:** berhasil sejak v0.1.3. Sebelumnya semua job hilang tanpa tercetak, karena driver berbasis XPS menolak data `RAW`; sekarang app memakai `XPS_PASS`, sesuai [dokumentasi Microsoft](https://learn.microsoft.com/previous-versions/troubleshoot/windows/win32/v4-print-driver-raw-mode-pcl-postscript). App juga membaca log PrintService Windows, karena job yang gagal di sana hilang dari antrean dengan status yang sama seperti job sukses.
-- **Cetak PDF dan gambar:** baru di v0.2.0, belum diuji di printer asli.
-
-Android belum diuji.
+Baru di v0.3.0 dan belum dicoba di printer asli: tampilan baru dengan Riwayat dan Pengaturan, cetak dua sisi dengan kertas dibalik manual, tombol batal, kertas foto 4R, dan "Buka dengan ValPrinter".
 
 | Bagian | Windows | Android |
 | --- | --- | --- |
 | Status printer | Cari antrean HP di spooler dan scanner di WIA, tandai kalau offline, cek ulang tiap 5 detik | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
 | Cetak | PDF, gambar, dan halaman uji: encoder PCL3 GUI lalu job langsung ke antrean printer | Sama, dikirim lewat `nusb` |
 | Scan | WIA 2.0 lewat driver scan HP: PDF, JPEG, atau PNG, disimpan ke Documents\ValPrinter | LEDM lewat USB: PDF, JPEG, atau PNG, disimpan ke Pictures/ValPrinter (gambar) atau Download/ValPrinter (PDF) |
+| Buka dari app lain | Klik kanan file, **Buka dengan**, ValPrinter (dipasang oleh `setup.exe`, tidak mengubah program bawaan) | **Bagikan** atau **Buka dengan** dari WhatsApp, Files, atau Galeri |
+| Riwayat | 100 pekerjaan terakhir dan 20 file terakhir yang dicetak, disimpan di perangkat saja | Sama |
 | Copy | Scan WIA (BMP, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap ke antrean | Scan LEDM (JPEG, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap lewat USB |
 | Update | Plugin updater Tauri dari GitHub Releases | Cek `latest.json`, tawarkan APK baru (M4) |
 
 Di `valprinter-core`, encoder PCL3 GUI di-port dari hpcups (HPLIP): DeskJet 2300 menerima baris RGB dengan kompresi mode 10. Untuk piksel yang sama, hasilnya identik byte per byte dengan hpcups di Debian/Ubuntu; [`tools/hpcups-compare`](tools/hpcups-compare/compare.sh) mengecek itu di CI. Filter "Ernie" dari hpcups sengaja tidak dipakai (GPL-2.0, dan Debian/Ubuntu juga tidak memakainya). Klien scan LEDM (HTTP lewat USB, seperti backend SANE di HPLIP) juga ada di sini dan dites dengan printer tiruan; hasil JPEG dari printer dibungkus menjadi PDF tanpa kompres ulang, atau diubah ke PNG.
 
 Cetak menerima PDF, JPG, dan PNG (juga WebP, BMP, dan GIF), lewat tombol **Pilih file** atau diseret ke jendela app. Pratinjau memakai kode yang sama dengan hasil cetak, jadi posisi, skala, dan arahnya sama. PDF digambar oleh [hayro](https://github.com/LaurenzV/hayro) (Rust murni, sama di Windows dan Android), sepotong demi sepotong, jadi halaman 600 dpi tidak pernah utuh di memori. Halaman mendatar diputar otomatis, foto mengikuti orientasi EXIF, dan pilihan halaman seperti `1-3, 5` atau `8-1` (urutan terbalik) didukung. PDF berkata sandi ditolak dengan pesan yang jelas. Teks yang fontnya tidak disertakan di dalam PDF dicetak dengan font pengganti.
+
+Dua sisi dicetak dalam dua putaran: semua halaman depan dulu, lalu app meminta tumpukan kertas dibalik dan dimasukkan lagi dengan sisi kosong menghadap ke depan dan bagian atas halaman di bawah, seperti petunjuk HP. Halaman belakang yang mendatar diputar ke arah sebaliknya supaya lembarannya bisa dibalik seperti buku. Pada salinan ganda dengan jumlah halaman ganjil, lembar terakhir tiap salinan ikut lewat tanpa dicetak supaya urutannya tetap cocok.
+
+Di Windows setiap halaman dikirim sebagai satu job, dan halaman berikutnya menunggu sampai printer mengambil yang sebelumnya. Karena itu hitungan halamannya benar, dan **Batalkan** berhenti di antara dua halaman; job yang macet dihapus dari antrean. Di Android job yang dibatalkan ditutup dengan benar, jadi kertas yang sudah ditarik tetap keluar.
+
+Kertas foto 4R dicetak sebagai kertas foto (jenis media 5) dengan margin 3 mm. Hemat tinta tidak tersedia untuk kertas foto, sesuai PPD HP, jadi dicetak Normal.
 
 Resolusi mengikuti PPD HPLIP untuk printer ini: Hemat tinta 300 dpi, Normal dan Terbaik 600 dpi. Grayscale memakai tinta hitam saja.
 

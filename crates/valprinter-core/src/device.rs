@@ -5,10 +5,7 @@ use serde::{Deserialize, Serialize};
 /// HP's USB vendor id.
 pub const HP_VENDOR_ID: u16 = 0x03f0;
 
-/// Product id reported by the DeskJet 2300 series, which includes the Ink Advantage 2335.
-///
-/// To confirm on real hardware during the M0 spike (`lsusb -v -d 03f0:`); listed as an open
-/// question in the PRD.
+/// Product id of the DeskJet 2300 series, confirmed on an Ink Advantage 2335.
 pub const DESKJET_2300_PRODUCT_ID: u16 = 0x3654;
 
 /// Whether Windows means the DeskJet 2300 by `name`. HP's driver package is not consistent:

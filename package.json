@@ -1,7 +1,7 @@
 {
   "name": "valprinter",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "ValPrinter: print, scan, and copy on an HP DeskJet Ink Advantage 2335 over USB",
   "scripts": {
     "tauri": "tauri",

@@ -9,6 +9,8 @@ mod pdf;
 mod picture;
 mod placement;
 
+use std::sync::Arc;
+
 use thiserror::Error;
 use valprinter_core::job::{ColorMode, FileKind, FileSettings};
 use valprinter_core::pcl3gui::PageLayout;
@@ -52,7 +54,7 @@ enum Content {
 }
 
 impl Document {
-    pub fn open(bytes: Vec<u8>) -> Result<Self> {
+    pub fn open(bytes: Arc<Vec<u8>>) -> Result<Self> {
         // The PDF header may come after some junk; readers look for it in the first 1024
         // bytes.
         let head = &bytes[..bytes.len().min(1024)];

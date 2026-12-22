@@ -178,6 +178,18 @@ pub enum Orientation {
     Landscape,
 }
 
+/// Which sides of the paper one run prints. The 2335 has no duplex unit: the fronts come
+/// first, then the user puts the stack back in for the backs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// One page on every sheet.
+    #[default]
+    All,
+    Front,
+    Back,
+}
+
 /// How to print a PDF or an image.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -187,6 +199,26 @@ pub struct FileSettings {
     pub pages: String,
     pub scale: Scale,
     pub orientation: Orientation,
+    pub side: Side,
+}
+
+/// What each sheet of a run gets, in feeding order: a page number, or nothing where the
+/// back of a sheet stays blank but the sheet still has to go through.
+///
+/// Printed fronts pile up face up. Turned over as a whole, "blank side up and top of the
+/// page down" as HP's guide says, the first sheet is in front again, so the backs print in
+/// the same order. Blank backs at the end are left out: those sheets just stay in the tray.
+pub fn sheet_sides(pages: &[u32], copies: u16, side: Side) -> Vec<Option<u32>> {
+    let copy: Vec<Option<u32>> = match side {
+        Side::All => pages.iter().copied().map(Some).collect(),
+        Side::Front => pages.chunks(2).map(|sheet| Some(sheet[0])).collect(),
+        Side::Back => pages.chunks(2).map(|sheet| sheet.get(1).copied()).collect(),
+    };
+    let mut sides = copy.repeat(usize::from(copies));
+    while sides.last() == Some(&None) {
+        sides.pop();
+    }
+    sides
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,15 +286,83 @@ pub fn parse_pages(text: &str, count: u32) -> Result<Vec<u32>> {
 /// Result of a print or copy job, shown to the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobOutcome {
+    /// Pages the printer got, which is fewer than asked for after a cancel.
     pub pages: u32,
     pub bytes_sent: u64,
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+/// How far the running print or copy is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Progress {
+    pub done: u32,
+    pub total: u32,
 }
 
 /// Result of a scan: where the file was saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanOutcome {
+    /// Where the user finds the file.
     pub path: String,
     pub pages: u32,
+    /// What opens it: the path on Windows, a content URI on Android.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Task {
+    Print,
+    Scan,
+    Copy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    Done,
+    Cancelled,
+    Failed,
+}
+
+/// One line of the history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub id: u64,
+    pub task: Task,
+    pub name: String,
+    /// Pages printed or scanned, out of `planned`.
+    pub pages: u32,
+    pub planned: u32,
+    /// Milliseconds since 1970, UTC.
+    pub time: u64,
+    pub ending: Ending,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+    /// What opens a scan, see [`ScanOutcome::open`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open: Option<String>,
+    /// Whether the app still has the printed file, to print it again.
+    #[serde(default)]
+    pub kept: bool,
+}
+
+/// Newest first, with the pages printed lately for the monthly count: (time, pages).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct History {
+    pub entries: Vec<HistoryEntry>,
+    pub printed: Vec<(u64, u32)>,
+}
+
+/// Facts about this installation for the settings page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppInfo {
+    pub version: String,
+    pub android: bool,
+    pub scan_folder: String,
 }
 
 #[cfg(test)]
@@ -295,6 +395,24 @@ mod tests {
             let err = pages(text).unwrap_err();
             assert!(err.contains(hint), "{text}: {err}");
         }
+    }
+
+    #[test]
+    fn two_sided_sheets_stay_in_step() {
+        let front = |pages: &[u32], copies| sheet_sides(pages, copies, Side::Front);
+        let back = |pages: &[u32], copies| sheet_sides(pages, copies, Side::Back);
+        let four = [1, 2, 3, 4];
+        assert_eq!(sheet_sides(&four, 1, Side::All).len(), 4);
+        assert_eq!(front(&four, 1), [Some(1), Some(3)]);
+        assert_eq!(back(&four, 1), [Some(2), Some(4)]);
+
+        // The last sheet of an odd count has no back. With more copies behind it, it has to
+        // go through anyway, or every later back would land on the wrong sheet.
+        let three = [1, 2, 3];
+        assert_eq!(back(&three, 1), [Some(2)]);
+        assert_eq!(front(&three, 2), [Some(1), Some(3), Some(1), Some(3)]);
+        assert_eq!(back(&three, 2), [Some(2), None, Some(2)]);
+        assert_eq!(back(&[5], 3), []);
     }
 
     #[test]

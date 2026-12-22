@@ -9,11 +9,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbManager
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.webkit.WebView
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -40,15 +44,98 @@ class SaveArgs {
     var mimeType: String = ""
 }
 
+@InvokeArg
+class OpenArgs {
+    var uri: String = ""
+}
+
 /**
  * Android half of ValPrinter's USB access: lists devices, asks for permission, and opens
  * the printer so Rust (nusb) can use its usbfs file descriptor. It also saves scans where
- * the user can find them, which only Android's own APIs can do.
+ * the user can find them and receives files other apps share, which only Android's own APIs
+ * can do.
  */
 @TauriPlugin
 class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
     private val usbManager = activity.getSystemService(Context.USB_SERVICE) as UsbManager
     private val connections = mutableMapOf<String, UsbDeviceConnection>()
+    private var webView: WebView? = null
+
+    /** The file from "Share" or "Open with", until the app asks for it. */
+    private var shared: Uri? = null
+
+    override fun load(webView: WebView) {
+        this.webView = webView
+        receive(activity.intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        receive(intent)
+    }
+
+    private fun receive(intent: Intent?) {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        } ?: return
+        // Reopened from the list of recent apps: the same intent again, long dealt with.
+        if (intent!!.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        shared = uri
+        webView?.evaluateJavascript("window.dispatchEvent(new Event('valprinter-file'))", null)
+    }
+
+    /** Copies the shared file into the cache for Rust, off the main thread. */
+    @Command
+    fun takeSharedFile(invoke: Invoke) {
+        val uri = shared
+        shared = null
+        if (uri == null) {
+            invoke.resolve(JSObject())
+            return
+        }
+        Thread {
+            try {
+                val target = File.createTempFile("shared", null, activity.cacheDir)
+                val source = activity.contentResolver.openInputStream(uri)
+                    ?: throw IOException("file kosong")
+                source.use { input -> target.outputStream().use { input.copyTo(it) } }
+                val ret = JSObject()
+                ret.put("name", displayName(uri))
+                ret.put("path", target.absolutePath)
+                invoke.resolve(ret)
+            } catch (e: Exception) {
+                invoke.reject("File yang dibagikan tidak bisa dibaca: ${e.message}")
+            }
+        }.start()
+    }
+
+    private fun displayName(uri: Uri): String {
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
+        val name = try {
+            activity.contentResolver.query(uri, columns, null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+        return name ?: uri.lastPathSegment ?: "File"
+    }
+
+    /** Shows a saved scan in whatever app the tablet uses for its kind. */
+    @Command
+    fun openUri(invoke: Invoke) {
+        val uri = Uri.parse(invoke.parseArgs(OpenArgs::class.java).uri)
+        val intent = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, activity.contentResolver.getType(uri))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(intent)
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject("File tidak bisa dibuka: ${e.message}")
+        }
+    }
 
     @Command
     fun listDevices(invoke: Invoke) {
@@ -144,13 +231,14 @@ class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val name = "ValPrinter-$stamp.${args.extension}"
         try {
-            val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                saveWithMediaStore(source, name, args.mimeType)
-            } else {
-                saveInAppFolder(source, name)
-            }
             val ret = JSObject()
-            ret.put("location", location)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val (location, uri) = saveWithMediaStore(source, name, args.mimeType)
+                ret.put("location", location)
+                ret.put("uri", uri.toString())
+            } else {
+                ret.put("location", saveInAppFolder(source, name))
+            }
             invoke.resolve(ret)
         } catch (e: Exception) {
             invoke.reject("Hasil scan gagal disimpan: ${e.message}")
@@ -160,7 +248,7 @@ class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
-    private fun saveWithMediaStore(source: File, name: String, mimeType: String): String {
+    private fun saveWithMediaStore(source: File, name: String, mimeType: String): Pair<String, Uri> {
         val image = mimeType.startsWith("image/")
         val folder = (if (image) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS) + "/ValPrinter"
         val collection = if (image) {
@@ -186,7 +274,7 @@ class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
             resolver.delete(uri, null, null)
             throw e
         }
-        return "$folder/$name"
+        return Pair("$folder/$name", uri)
     }
 
     private fun saveInAppFolder(source: File, name: String): String {

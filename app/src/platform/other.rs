@@ -4,7 +4,7 @@ use tauri::AppHandle;
 use valprinter_core::device::PrinterStatus;
 use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
 
-use crate::jobs::Sink;
+use crate::jobs::{Control, Sheets};
 
 const UNSUPPORTED: &str =
     "Fase 1 mendukung Windows dan Android. Device lain menyusul lewat Hub di Fase 2.";
@@ -23,7 +23,9 @@ pub fn print(
     _app: &AppHandle,
     _title: &str,
     _quality: PrintQuality,
-    _make: impl FnOnce(Sink) -> Result<u32, String>,
+    _count: u32,
+    _control: &Control,
+    _sheets: &Sheets,
 ) -> Result<JobOutcome, String> {
     Err(UNSUPPORTED.into())
 }
@@ -32,6 +34,26 @@ pub fn scan(_app: &AppHandle, _settings: &ScanSettings) -> Result<ScanOutcome, S
     Err(UNSUPPORTED.into())
 }
 
-pub fn copy(_app: &AppHandle, _settings: &CopySettings) -> Result<JobOutcome, String> {
+pub fn copy(
+    _app: &AppHandle,
+    _settings: &CopySettings,
+    _control: &Control,
+) -> Result<JobOutcome, String> {
     Err(UNSUPPORTED.into())
+}
+
+pub fn scan_folder(_app: &AppHandle) -> String {
+    "-".into()
+}
+
+pub fn open_scan_folder(_app: &AppHandle) -> Result<(), String> {
+    Err(UNSUPPORTED.into())
+}
+
+pub fn open(_app: &AppHandle, _target: &str) -> Result<(), String> {
+    Err(UNSUPPORTED.into())
+}
+
+pub fn incoming(_app: &AppHandle) -> Result<Option<(String, Vec<u8>)>, String> {
+    Ok(None)
 }

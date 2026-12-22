@@ -1,14 +1,15 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::ERROR_INVALID_PARAMETER;
 use windows::Win32::Graphics::Printing::{
     AbortPrinter, ClosePrinter, DOC_INFO_1W, DRIVER_INFO_8W, EndDocPrinter, EndPagePrinter,
-    EnumPrintersW, GetJobW, GetPrinterDriverW, JOB_INFO_1W, JOB_STATUS_BLOCKED_DEVQ,
-    JOB_STATUS_COMPLETE, JOB_STATUS_DELETED, JOB_STATUS_DELETING, JOB_STATUS_ERROR,
-    JOB_STATUS_OFFLINE, JOB_STATUS_PAPEROUT, JOB_STATUS_PAUSED, JOB_STATUS_PRINTED,
-    JOB_STATUS_USER_INTERVENTION, OpenPrinterW, PRINTER_DRIVER_XPS, PRINTER_ENUM_CONNECTIONS,
-    PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W, StartDocPrinterW, StartPagePrinter,
-    WritePrinter,
+    EnumPrintersW, GetJobW, GetPrinterDriverW, JOB_CONTROL_DELETE, JOB_INFO_1W,
+    JOB_STATUS_BLOCKED_DEVQ, JOB_STATUS_COMPLETE, JOB_STATUS_DELETED, JOB_STATUS_DELETING,
+    JOB_STATUS_ERROR, JOB_STATUS_OFFLINE, JOB_STATUS_PAPEROUT, JOB_STATUS_PAUSED,
+    JOB_STATUS_PRINTED, JOB_STATUS_USER_INTERVENTION, OpenPrinterW, PRINTER_DRIVER_XPS,
+    PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_2W, SetJobW,
+    StartDocPrinterW, StartPagePrinter, WritePrinter,
 };
 use windows::core::{HSTRING, PCWSTR, PWSTR};
 
@@ -272,39 +273,61 @@ pub struct QueuedJob {
 const POLL: Duration = Duration::from_millis(500);
 /// How long a job may report a problem before it counts as stuck. Some pass by themselves.
 const PROBLEM_GRACE: Duration = Duration::from_secs(10);
+/// How long the printer gets to finish taking a sheet after a cancel.
+const CANCEL_GRACE: Duration = Duration::from_secs(20);
 /// How long Windows gets to log a failed job after it left the queue.
 const LOG_DELAY: Duration = Duration::from_secs(2);
 
 impl QueuedJob {
-    /// Waits until the printer has taken the whole job. Fails, leaving the job in the queue,
-    /// when it reports a problem that does not pass or is still there after `limit`. Also
-    /// fails when Windows dropped the job without printing it.
+    /// Waits until the printer has taken the whole job, and makes sure Windows did not drop it.
     pub fn wait(&self, limit: Duration) -> Result<()> {
-        self.leave_queue(limit)?;
+        self.leave_queue(limit, &AtomicBool::new(false))?;
+        self.confirm()
+    }
+
+    /// Fails if Windows dropped the job without printing it. Gives the log time to say so.
+    pub fn confirm(&self) -> Result<()> {
         let left = Instant::now();
         loop {
-            // A second extra, since the log and this clock need not agree exactly.
-            let within = self.started.elapsed() + Duration::from_secs(1);
-            match eventlog::job_failed(&self.queue, self.bytes, within) {
-                Ok(true) => {
+            if self.was_dropped() {
+                return Err(Error::Dropped);
+            }
+            if left.elapsed() >= LOG_DELAY {
+                return Ok(());
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// Whether Windows has logged this job as failed by now.
+    pub fn was_dropped(&self) -> bool {
+        // A second extra, since the log and this clock need not agree exactly.
+        let within = self.started.elapsed() + Duration::from_secs(1);
+        match eventlog::job_failed(&self.queue, self.bytes, within) {
+            Ok(dropped) => {
+                if dropped {
                     log::error!("Windows logged job {} as failed", self.id);
-                    return Err(Error::Dropped);
                 }
-                Ok(false) if left.elapsed() < LOG_DELAY => std::thread::sleep(POLL),
-                Ok(false) => return Ok(()),
-                Err(err) => {
-                    log::warn!("cannot tell whether job {} failed: {err}", self.id);
-                    return Ok(());
-                }
+                dropped
+            }
+            Err(err) => {
+                log::warn!("cannot tell whether job {} failed: {err}", self.id);
+                false
             }
         }
     }
 
-    fn leave_queue(&self, limit: Duration) -> Result<()> {
+    /// Waits until the job is out of the queue. Fails, leaving the job there, when it reports
+    /// a problem that does not pass or is still there after `limit`.
+    ///
+    /// Once `cancelled` is set, a job the printer is taking gets to finish: cut off halfway,
+    /// the printer would wait for the rest. A job that is stuck is deleted.
+    pub fn leave_queue(&self, limit: Duration, cancelled: &AtomicBool) -> Result<()> {
         let printer = OpenPrinter::open(&self.queue)?;
         let started = Instant::now();
         let mut last = JobView::default();
         let mut problem_since = None;
+        let mut cancelled_since = None;
         loop {
             let Some(view) = job_view(&printer, self.id)? else {
                 // The spooler drops a job once it is through, and also when it is deleted.
@@ -327,6 +350,16 @@ impl QueuedJob {
             problem_since = view
                 .problem()
                 .map(|_| problem_since.unwrap_or_else(Instant::now));
+            if cancelled.load(Ordering::Relaxed) {
+                let since: Instant = *cancelled_since.get_or_insert_with(Instant::now);
+                if problem_since.is_some() || since.elapsed() >= CANCEL_GRACE {
+                    log::info!("deleting job {} after a cancel ({view:?})", self.id);
+                    unsafe { SetJobW(printer.0, self.id, 0, None, JOB_CONTROL_DELETE) }
+                        .ok()
+                        .map_err(|_| last_error("SetJob"))?;
+                    return Err(Error::Cancelled);
+                }
+            }
             let blocked = problem_since.is_some_and(|since| since.elapsed() >= PROBLEM_GRACE);
             if blocked || started.elapsed() >= limit {
                 let reason = view.problem().unwrap_or_else(|| {
@@ -548,6 +581,11 @@ mod tests {
         let stuck = job.wait(Duration::from_secs(3)).unwrap_err().to_string();
         println!("{stuck}");
         assert!(stuck.contains("antrean Windows"), "{stuck}");
+
+        // Cancelled while nothing moves: the job goes, and only that one.
+        let other = send_raw(&name, "ValPrinter - tes", b"xy").unwrap();
+        let cancelled = other.leave_queue(Duration::from_secs(60), &AtomicBool::new(true));
+        assert!(matches!(cancelled, Err(Error::Cancelled)), "{cancelled:?}");
 
         control(&name, PRINTER_CONTROL_RESUME);
         job.wait(Duration::from_secs(60)).unwrap();

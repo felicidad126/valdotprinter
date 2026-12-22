@@ -92,14 +92,14 @@ impl Encoder {
     }
 
     /// Writes the page header and returns the writer for its rows. hpcups'
-    /// `Pcl3Gui2::StartPage`, for plain paper from the main tray, simplex, with margins.
+    /// `Pcl3Gui2::StartPage`, from the main tray, simplex, with margins.
     pub fn begin_page(&mut self, out: &mut Vec<u8>) -> PageEncoder {
         let l = &self.layout;
-        // Media source 1 (main tray), media type 0 (plain), page size, print quality.
+        // Media source 1 (main tray), media type, page size, print quality.
         out.extend_from_slice(
             format!(
-                "\x1b&l1H\x1b&l0M\x1b&l{}A\x1b*o{}M",
-                l.pcl_size_id, l.print_quality
+                "\x1b&l1H\x1b&l{}M\x1b&l{}A\x1b*o{}M",
+                l.media_type, l.pcl_size_id, l.print_quality
             )
             .as_bytes(),
         );
@@ -157,6 +157,13 @@ impl Encoder {
         page.finish(out)?;
         self.pages += 1;
         Ok(())
+    }
+
+    /// Ends the job in the middle of a page: whatever has arrived is printed and the sheet
+    /// comes out. `out` must hold whole rows, or the printer takes this for raster data.
+    pub fn abort_page(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(PAGE_END);
+        self.end_job(out);
     }
 
     /// Job trailer, as `Encapsulator::EndJob`: reset, then UEL.

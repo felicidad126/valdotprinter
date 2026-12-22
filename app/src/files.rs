@@ -42,6 +42,7 @@ enum State {
 pub struct OpenFile {
     pub name: String,
     pub document: Document,
+    pub bytes: Arc<Vec<u8>>,
 }
 
 impl Files {
@@ -101,7 +102,19 @@ impl Files {
         if bytes.len() as u64 != size {
             return Err("file tidak terbaca sampai selesai. Pilih filenya lagi".into());
         }
-        let document = Document::open(bytes).map_err(|e| e.to_string())?;
+        self.show(id, name, bytes)
+    }
+
+    /// Opens a file the app itself has: printed before, or handed over by another app.
+    pub fn insert(&self, name: String, bytes: Vec<u8>) -> Result<FileInfo, String> {
+        let id = self.start(name.clone(), bytes.len() as u64)?;
+        self.show(id, name, bytes)
+    }
+
+    fn show(&self, id: u32, name: String, bytes: Vec<u8>) -> Result<FileInfo, String> {
+        let bytes = Arc::new(bytes);
+        let size = bytes.len() as u64;
+        let document = Document::open(bytes.clone()).map_err(|e| e.to_string())?;
         let info = FileInfo {
             id,
             name: name.clone(),
@@ -118,7 +131,11 @@ impl Files {
         if slot.last_id != id {
             return Err(REPLACED.into());
         }
-        slot.state = State::Open(Arc::new(OpenFile { name, document }));
+        slot.state = State::Open(Arc::new(OpenFile {
+            name,
+            document,
+            bytes,
+        }));
         Ok(info)
     }
 
@@ -181,11 +198,15 @@ mod tests {
 
         let file = files.get(id).unwrap();
         assert_eq!(file.name, "foto.bmp");
+        assert_eq!(*file.bytes, bytes);
         let url = preview(&file, 1, &FileSettings::default()).unwrap();
         assert!(url.starts_with("data:image/jpeg;base64,/9j/"));
 
         files.close(id);
         assert!(files.get(id).is_err());
+
+        let again = files.insert("foto.bmp".into(), bytes).unwrap();
+        assert!(again.id > id && files.get(again.id).is_ok());
     }
 
     #[test]

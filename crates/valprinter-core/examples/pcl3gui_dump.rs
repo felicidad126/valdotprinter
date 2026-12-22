@@ -2,7 +2,7 @@
 //!
 //!     pcl3gui_dump MEDIA QUALITY COLOR PATTERN PAGES OUT.rgb OUT.pcl
 //!
-//! MEDIA is a4, letter, f4 or legal; QUALITY draft, normal or best; COLOR color or
+//! MEDIA is a4, letter, f4, legal or 4r; QUALITY draft, normal or best; COLOR color or
 //! grayscale; PATTERN one of the names in `pattern()`. The page layout is printed as
 //! key=value lines. OUT.rgb receives the raw rows (it may be a FIFO).
 
@@ -37,6 +37,7 @@ fn run(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "letter" => MediaSize::Letter,
             "f4" => MediaSize::F4,
             "legal" => MediaSize::Legal,
+            "4r" => MediaSize::Photo4R,
             other => return Err(format!("unknown media {other}").into()),
         },
         quality: match args[1].as_str() {

@@ -2,8 +2,8 @@ use serde::de::DeserializeOwned;
 use tauri::plugin::{PluginApi, PluginHandle};
 use tauri::{AppHandle, Runtime};
 
-use crate::models::{DeviceArgs, DeviceList, Granted, OpenedFd, SaveArgs, Saved};
-use crate::{Error, Result, UsbDevice};
+use crate::models::{DeviceArgs, DeviceList, Granted, MaybeShared, OpenArgs, OpenedFd, SaveArgs};
+use crate::{Error, Result, Saved, SharedFile, UsbDevice};
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
@@ -65,16 +65,30 @@ impl<R: Runtime> UsbHost<R> {
         file: &std::path::Path,
         extension: &str,
         mime_type: &str,
-    ) -> Result<String> {
-        let saved: Saved = self.0.run_mobile_plugin(
+    ) -> Result<Saved> {
+        Ok(self.0.run_mobile_plugin(
             "saveToShared",
             SaveArgs {
                 path: &file.to_string_lossy(),
                 extension,
                 mime_type,
             },
-        )?;
-        Ok(saved.location)
+        )?)
+    }
+
+    /// Shows a file from [`Saved::uri`] in another app.
+    pub fn open_uri(&self, uri: &str) -> Result<()> {
+        let _: serde::de::IgnoredAny = self.0.run_mobile_plugin("openUri", OpenArgs { uri })?;
+        Ok(())
+    }
+
+    /// The file another app shared with this one, once.
+    pub fn take_shared_file(&self) -> Result<Option<SharedFile>> {
+        let shared: MaybeShared = self.0.run_mobile_plugin("takeSharedFile", ())?;
+        Ok(shared
+            .path
+            .zip(shared.name)
+            .map(|(path, name)| SharedFile { name, path }))
     }
 
     pub fn close(&self, device_name: &str) -> Result<()> {

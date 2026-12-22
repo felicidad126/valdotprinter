@@ -16,7 +16,7 @@ mod error;
 mod models;
 
 pub use error::{Error, Result};
-pub use models::UsbDevice;
+pub use models::{Saved, SharedFile, UsbDevice};
 
 #[cfg(desktop)]
 pub use desktop::UsbHost;

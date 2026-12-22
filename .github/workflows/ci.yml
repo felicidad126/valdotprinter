@@ -51,11 +51,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      # tauri::generate_context! needs frontendDist to exist; the real UI is built at release.
-      - name: Placeholder frontend
-        shell: bash
-        run: mkdir -p dist && echo '<!doctype html><title>ValPrinter</title>' > dist/index.html
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
+      # tauri::generate_context! builds the UI into the app.
+      - run: trunk build
       - run: cargo clippy -p valprinter-win -p valprinter-app --all-targets -- -D warnings
       # The output shows what the runner's own spooler and WIA service answer.
       - run: cargo test -p valprinter-win -p valprinter-app -- --show-output
@@ -87,6 +89,62 @@ jobs:
           Get-WinEvent -LogName 'Microsoft-Windows-PrintService/Admin' -MaxEvents 10 -ErrorAction SilentlyContinue |
             Format-List TimeCreated, Id, Message | Out-Host
           exit $result
+      # The app itself, started the way "Open with" does it: with a file, then a second time
+      # with another one, which the running app has to take over. Its log tells what it opened.
+      - name: Start the app with a file
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo build -p valprinter-app --features tauri/custom-protocol
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $log = "$env:LOCALAPPDATA\io.github.felicidad126.valprinter\logs"
+          function Wait-Log($text) {
+            foreach ($i in 1..60) {
+              if (Select-String -Path "$log\*.log" -Pattern $text -Quiet -ErrorAction SilentlyContinue) { return }
+              Start-Sleep 1
+            }
+            Get-Content "$log\*.log" -ErrorAction SilentlyContinue | Out-Host
+            throw "the log never said: $text"
+          }
+          $pdf = "$env:RUNNER_TEMP\surat uji.pdf"
+          $objects = '<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>'
+          $body = "%PDF-1.4`n" + ((1..3 | ForEach-Object { "$_ 0 obj$($objects[$_ - 1])endobj" }) -join "`n") + "`ntrailer<</Root 1 0 R>>`n%%EOF"
+          [IO.File]::WriteAllText($pdf, $body)
+          $app = Start-Process target\debug\valprinter-app.exe "`"$pdf`"" -PassThru
+          Wait-Log 'opened a Pdf of \d+ bytes, 1 page'
+          Start-Process target\debug\valprinter-app.exe "`"$PWD\app\icons\128x128.png`""
+          Wait-Log 'opened a Image of'
+          $app.Refresh()
+          if ($app.HasExited) { throw 'the app is gone' }
+          if (@(Get-Process valprinter-app).Count -ne 1) { throw 'a second window opened' }
+          Stop-Process $app
+          Get-Content "$log\*.log" | Out-Host
+      # "Open with" for PDFs and images: offered, but never the default, and gone afterwards.
+      - name: Installer hooks
+        shell: pwsh
+        working-directory: app/windows
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { choco install nsis -y --no-progress | Out-Null }
+          & $makensis /V2 /WX test-hooks.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $classes = 'HKCU:\Software\Classes'
+          $before = (Get-ItemProperty "$classes\.pdf" -ErrorAction SilentlyContinue).'(default)'
+          Start-Process .\test-hooks.exe /S -Wait
+          $command = (Get-ItemProperty "$classes\ValPrinter.File\shell\open\command").'(default)'
+          Write-Host "opens with: $command"
+          if ($command -notlike '"*\ValPrinter.exe" "%1"') { throw 'wrong command' }
+          foreach ($extension in '.pdf', '.jpg', '.jpeg', '.png') {
+            if ((Get-Item "$classes\$extension\OpenWithProgids").Property -notcontains 'ValPrinter.File') { throw "$extension is not offered" }
+          }
+          $after = (Get-ItemProperty "$classes\.pdf" -ErrorAction SilentlyContinue).'(default)'
+          if ($before -ne $after) { throw 'the default program for PDFs changed' }
+          $folder = "$env:LOCALAPPDATA\ValPrinter hooks test"
+          Start-Process "$folder\uninstall.exe" "/S _?=$folder" -Wait
+          if (Test-Path "$classes\ValPrinter.File") { throw 'the uninstaller left its key' }
+          if ((Get-Item "$classes\.pdf\OpenWithProgids").Property -contains 'ValPrinter.File') { throw 'the uninstaller left .pdf' }
+          Write-Host 'installer hooks ok'
 
   android:
     name: Android APK (debug build)
@@ -97,6 +155,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - uses: android-actions/setup-android@v4
       - name: Install NDK
         run: |

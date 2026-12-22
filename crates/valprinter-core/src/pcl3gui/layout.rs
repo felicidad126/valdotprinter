@@ -26,6 +26,8 @@ pub struct PageLayout {
     pub left: u32,
     pub top: u32,
     pub(crate) pcl_size_id: u32,
+    /// `ESC&l#M`: 0 for plain paper, 5 for photo paper (`cupsMediaType` in the PPD).
+    pub(crate) media_type: u32,
     /// `ESC*p#Y`: the printable area's top relative to where the printer starts the page.
     pub(crate) y_offset: i32,
     /// `ESC*o#M`: hpcups' print quality value (`OutputType` in the PPD).
@@ -36,7 +38,7 @@ pub struct PageLayout {
 
 impl PageLayout {
     pub fn new(settings: &PrintSettings) -> Self {
-        let (dpi, print_quality) = quality(settings.quality);
+        let (dpi, print_quality) = quality(settings);
         Self::at(settings, dpi, print_quality)
     }
 
@@ -64,6 +66,10 @@ impl PageLayout {
             left: to_px(MARGIN),
             top: to_px(MARGIN),
             pcl_size_id,
+            media_type: match settings.media {
+                MediaSize::Photo4R => 5,
+                _ => 0,
+            },
             y_offset,
             print_quality,
             gray_mode: match settings.color {
@@ -93,12 +99,15 @@ fn paper(media: MediaSize) -> (u32, u32, u32) {
         MediaSize::Legal => (3, 61200, 100800),
         // The printer knows folio as 8.5 × 13 in (215.9 × 330.2 mm).
         MediaSize::F4 => (10, 61200, 93600),
+        MediaSize::Photo4R => (74, 28800, 43200),
     }
 }
 
-/// Resolution and `OutputType` for each quality, from the PPD's `OutputMode` choices.
-fn quality(quality: PrintQuality) -> (u32, i32) {
-    match quality {
+/// Resolution and `OutputType` for each quality, from the PPD's `OutputMode` choices. The PPD
+/// rules out draft on photo paper, so that prints as normal.
+fn quality(settings: &PrintSettings) -> (u32, i32) {
+    match settings.quality {
+        PrintQuality::Draft if settings.media == MediaSize::Photo4R => (600, 0),
         PrintQuality::Draft => (300, -2),
         PrintQuality::Normal => (600, 0),
         PrintQuality::Best => (600, 1),
@@ -128,6 +137,8 @@ mod tests {
             (MediaSize::Legal, PrintQuality::Normal, 4960, 8260, 5),
             (MediaSize::F4, PrintQuality::Draft, 2480, 3830, 2),
             (MediaSize::F4, PrintQuality::Normal, 4960, 7660, 5),
+            (MediaSize::Photo4R, PrintQuality::Draft, 2260, 3460, 5),
+            (MediaSize::Photo4R, PrintQuality::Best, 2260, 3460, 5),
         ];
         for (media, q, w, h, y) in cases {
             let l = layout(media, q);

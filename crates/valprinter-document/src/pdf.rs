@@ -1,5 +1,7 @@
 //! PDF pages, drawn by hayro.
 
+use std::sync::Arc;
+
 use hayro::hayro_interpret::{InterpreterSettings, TransformExt};
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
@@ -9,7 +11,7 @@ use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, Tar
 use hayro::{RenderCache, RenderSettings, render_into};
 use valprinter_core::pcl3gui::PageLayout;
 
-use crate::placement::Placement;
+use crate::placement::{Placement, Turn};
 use crate::{Error, Result};
 
 /// Rows drawn in one go. Taller bands go through the page's content fewer times, at 20 KB
@@ -19,7 +21,7 @@ const BAND: u32 = 1024;
 pub struct PdfFile(Pdf);
 
 impl PdfFile {
-    pub fn open(bytes: Vec<u8>) -> Result<Self> {
+    pub fn open(bytes: Arc<Vec<u8>>) -> Result<Self> {
         let pdf = Pdf::new(bytes).map_err(|err| match err {
             LoadPdfError::Decryption(DecryptionError::PasswordProtected) => Error::Locked,
             _ => Error::BrokenPdf,
@@ -76,11 +78,13 @@ impl<'p, 'a> PdfPage<'p, 'a> {
     where
         'a: 'p,
     {
-        let turn = if placement.turned {
+        let (page_width, page_height) = self.size();
+        let turn = match placement.turn {
+            Turn::None => Affine::IDENTITY,
             // (x, y) goes to (y, width - x).
-            Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, self.size().0])
-        } else {
-            Affine::IDENTITY
+            Turn::Left => Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, page_width]),
+            // (x, y) goes to (height - y, x).
+            Turn::Right => Affine::new([0.0, 1.0, -1.0, 0.0, page_height, 0.0]),
         };
         let transform = Affine::translate((placement.x, placement.y))
             * Affine::scale(placement.scale)

@@ -44,6 +44,9 @@ pub enum Error {
     #[error("job dihapus dari antrean Windows sebelum tercetak")]
     Deleted,
 
+    #[error("dibatalkan")]
+    Cancelled,
+
     #[error(
         "Windows gagal mengolah job ini untuk printer, jadi tidak ada yang tercetak. Rinciannya \
          ada di Event Viewer, PrintService/Admin, event 372"

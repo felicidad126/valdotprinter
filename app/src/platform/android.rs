@@ -12,7 +12,7 @@ use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, 
 use valprinter_core::scan_file;
 use valprinter_usb::Printer;
 
-use crate::jobs::{self, Sink};
+use crate::jobs::{self, Control, Sheets};
 
 const DISPLAY_NAME: &str = "HP DeskJet 2300 series";
 
@@ -47,12 +47,14 @@ pub fn request_usb_permission(app: &AppHandle) -> Result<bool, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Prints the job `make` produces, sending it as it is encoded.
+/// Prints `count` sheets as one job, sent as it is encoded.
 pub fn print(
     app: &AppHandle,
     _title: &str,
     _quality: PrintQuality,
-    make: impl FnOnce(Sink) -> Result<u32, String>,
+    count: u32,
+    control: &Control,
+    sheets: &Sheets,
 ) -> Result<JobOutcome, String> {
     let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
     let usb = app.usb_host();
@@ -61,25 +63,35 @@ pub fn print(
         .map_err(|e| e.to_string())?;
     let result = Printer::from_fd(fd)
         .map_err(|e| e.to_string())
-        .and_then(|printer| send(&printer, make));
+        .and_then(|printer| send(&printer, count, control, sheets));
     let _ = usb.close(&device.device_name);
     result
 }
 
 fn send(
     printer: &Printer,
-    make: impl FnOnce(Sink) -> Result<u32, String>,
+    count: u32,
+    control: &Control,
+    sheets: &Sheets,
 ) -> Result<JobOutcome, String> {
     let mut channel = printer.print_channel().map_err(|e| e.to_string())?;
     let mut sent = 0u64;
-    let pages = make(&mut |bytes| {
+    let ending = sheets(0..count as usize, control, &mut |bytes| {
         channel.send(bytes).map_err(print_error)?;
         sent += bytes.len() as u64;
         Ok(())
-    })?;
+    });
+    let cancelled = match ending {
+        Err(err) if err == jobs::CANCELLED => true,
+        ending => {
+            ending?;
+            false
+        }
+    };
     Ok(JobOutcome {
-        pages,
+        pages: control.progress().done,
         bytes_sent: sent,
+        cancelled,
     })
 }
 
@@ -106,7 +118,7 @@ pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, Str
         .map_or(0, |d| d.as_nanos());
     let temp = folder.join(format!("scan-{stamp}.{}", settings.format.extension()));
     std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
-    let location = usb
+    let saved = usb
         .save_to_shared(
             &temp,
             settings.format.extension(),
@@ -114,12 +126,48 @@ pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, Str
         )
         .map_err(|e| e.to_string())?;
     Ok(ScanOutcome {
-        path: location,
+        path: saved.location,
         pages: 1,
+        open: saved.uri,
     })
 }
 
-pub fn copy(app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, String> {
+pub fn scan_folder(_app: &AppHandle) -> String {
+    "PDF di Download/ValPrinter, gambar di Pictures/ValPrinter".into()
+}
+
+pub fn open_scan_folder(_app: &AppHandle) -> Result<(), String> {
+    Err("Buka lewat app Files atau Galeri".into())
+}
+
+/// Opens a scan in the app the tablet uses for its kind.
+pub fn open(app: &AppHandle, uri: &str) -> Result<(), String> {
+    app.usb_host().open_uri(uri).map_err(|e| e.to_string())
+}
+
+/// The file another app shared with ValPrinter, as name and content.
+pub fn incoming(app: &AppHandle) -> Result<Option<(String, Vec<u8>)>, String> {
+    let Some(shared) = app
+        .usb_host()
+        .take_shared_file()
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    // The plugin copied it into the app's cache.
+    let bytes = std::fs::read(&shared.path);
+    let _ = std::fs::remove_file(&shared.path);
+    match bytes {
+        Ok(bytes) => Ok(Some((shared.name, bytes))),
+        Err(err) => Err(format!("{} tidak bisa dibaca: {err}", shared.name)),
+    }
+}
+
+pub fn copy(
+    app: &AppHandle,
+    settings: &CopySettings,
+    control: &Control,
+) -> Result<JobOutcome, String> {
     let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
     let (scan_settings, print_settings) = copy::plan(settings);
     let usb = app.usb_host();
@@ -141,7 +189,12 @@ pub fn copy(app: &AppHandle, settings: &CopySettings) -> Result<JobOutcome, Stri
 
         // Same printer, same file descriptor: the scan's LEDM interface is released by now,
         // and the print interface takes the job as it is encoded.
-        send(&printer, |sink| jobs::copy(&print_settings, &scan, sink))
+        send(
+            &printer,
+            u32::from(print_settings.copies),
+            control,
+            &|sheets, control, sink| jobs::copy(&print_settings, &scan, sheets, control, sink),
+        )
     })();
     let _ = usb.close(&device.device_name);
     result

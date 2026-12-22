@@ -1,13 +1,17 @@
 use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage};
-use valprinter_core::job::{Orientation, PrintSettings, Scale};
+use valprinter_core::job::{Orientation, PrintSettings, Scale, Side};
 
 use super::*;
 
 const RED: [u8; 3] = [255, 0, 0];
 const BLUE: [u8; 3] = [0, 0, 255];
 const WHITE: [u8; 3] = [255; 3];
+
+fn open(bytes: Vec<u8>) -> Document {
+    Document::open(Arc::new(bytes)).unwrap()
+}
 
 /// A PDF with one page per `(page attributes, content)`.
 fn pdf(pages: &[(&str, &str)]) -> Vec<u8> {
@@ -81,7 +85,7 @@ impl Printed {
 }
 
 fn print(bytes: Vec<u8>, number: u32, dpi: u32, settings: &FileSettings) -> Printed {
-    let document = Document::open(bytes).unwrap();
+    let document = open(bytes);
     let layout = PageLayout::preview(&settings.print, dpi);
     let mut painter = document.painter(&layout, settings);
     let mut page = painter.page(number).unwrap();
@@ -196,15 +200,51 @@ fn pdf_and_image_turn_the_same_way() {
         Orientation::Portrait,
         Orientation::Landscape,
     ] {
-        let settings = with(Scale::Fit, orientation);
-        let a = print(pdf(&[WIDE]), 1, 50, &settings);
-        let b = print(png(image.clone()), 1, 50, &settings);
-        let (a, b) = (a.ink().unwrap(), b.ink().unwrap());
-        assert!(
-            a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1),
-            "{orientation:?}: {a:?} {b:?}"
-        );
+        for side in [Side::Front, Side::Back] {
+            let settings = FileSettings {
+                side,
+                ..with(Scale::Fit, orientation)
+            };
+            let a = print(pdf(&[WIDE]), 1, 50, &settings);
+            let b = print(png(image.clone()), 1, 50, &settings);
+            let ([l, t, r, bottom], other) = (a.ink().unwrap(), b.ink().unwrap());
+            assert!(
+                [l, t, r, bottom]
+                    .iter()
+                    .zip(other)
+                    .all(|(a, b)| a.abs_diff(b) <= 1),
+                "{orientation:?}: {:?} {other:?}",
+                [l, t, r, bottom]
+            );
+            assert_eq!(
+                a.at(l + 5, t + 5),
+                b.at(l + 5, t + 5),
+                "{orientation:?} {side:?}"
+            );
+        }
     }
+}
+
+#[test]
+fn backs_of_turned_pages_face_the_other_way() {
+    let settings = FileSettings {
+        side: Side::Back,
+        ..FileSettings::default()
+    };
+    let page = print(pdf(&[WIDE]), 1, 50, &settings);
+    let middle = page.width / 2;
+    assert_eq!(page.at(middle, 5), RED);
+    assert_eq!(page.at(middle, page.rows.len() - 5), BLUE);
+
+    // Upright pages are not touched: the user already turns the stack the right way.
+    let page = print(
+        pdf(&[(A4, "1 0 0 rg 0 421 600 421 re f")]),
+        1,
+        20,
+        &settings,
+    );
+    assert_eq!(page.at(80, 20), RED);
+    assert_eq!(page.at(80, page.rows.len() - 20), WHITE);
 }
 
 #[test]
@@ -232,7 +272,7 @@ fn bands_join_without_a_seam() {
         .map(|i| format!("{} 0 m {} 842 l S ", i * 12 - 200, i * 12))
         .collect();
     let settings = FileSettings::default();
-    let document = Document::open(pdf(&[(A4, &content)])).unwrap();
+    let document = open(pdf(&[(A4, &content)]));
     let layout = PageLayout::preview(&settings.print, 120);
     assert!(layout.height > 1100);
     let mut painter = document.painter(&layout, &settings);
@@ -265,7 +305,7 @@ fn pages_are_counted_from_one() {
     assert_eq!(print(two.clone(), 1, 20, &settings).at(60, 90), RED);
     assert_eq!(print(two.clone(), 2, 20, &settings).at(60, 90), BLUE);
 
-    let document = Document::open(two).unwrap();
+    let document = open(two);
     assert_eq!((document.kind(), document.pages()), (FileKind::Pdf, 2));
     for number in [0, 3] {
         assert_eq!(
@@ -277,7 +317,7 @@ fn pages_are_counted_from_one() {
 
 #[test]
 fn preview_shows_the_whole_sheet() {
-    let document = Document::open(pdf(&[(A4, "1 0 0 rg 0 0 600 850 re f")])).unwrap();
+    let document = open(pdf(&[(A4, "1 0 0 rg 0 0 600 850 re f")]));
     let settings = with(Scale::Full, Orientation::Auto);
     let sheet = document.preview(1, &settings, 100).unwrap();
     assert_eq!((sheet.width, sheet.height), (828, 1170));
@@ -340,7 +380,7 @@ fn photos_follow_their_orientation_tag() {
     photo.extend_from_slice(exif);
     photo.extend_from_slice(&jpeg[2..]);
 
-    let document = Document::open(photo.clone()).unwrap();
+    let document = open(photo.clone());
     assert_eq!((document.kind(), document.pages()), (FileKind::Image, 1));
     let page = print(photo, 1, 30, &with(Scale::Fit, Orientation::Portrait));
     let [r, _, b] = page.at(page.width / 2, 40);
@@ -351,7 +391,7 @@ fn photos_follow_their_orientation_tag() {
 
 #[test]
 fn says_why_a_file_does_not_open() {
-    let error = |bytes: &[u8]| Document::open(bytes.to_vec()).err().unwrap();
+    let error = |bytes: &[u8]| Document::open(Arc::new(bytes.to_vec())).err().unwrap();
     assert_eq!(
         error(include_bytes!("../fixtures/locked.pdf")),
         Error::Locked

@@ -15,8 +15,8 @@
     "windows": [
       {
         "title": "ValPrinter",
-        "width": 900,
-        "height": 760,
+        "width": 1080,
+        "height": 700,
         "minWidth": 380,
         "minHeight": 560,
         "dragDropEnabled": false

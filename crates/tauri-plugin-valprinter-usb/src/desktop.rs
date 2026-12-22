@@ -2,7 +2,7 @@ use serde::de::DeserializeOwned;
 use tauri::plugin::PluginApi;
 use tauri::{AppHandle, Runtime};
 
-use crate::{Error, Result, UsbDevice};
+use crate::{Error, Result, Saved, SharedFile, UsbDevice};
 
 pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
@@ -28,7 +28,15 @@ impl<R: Runtime> UsbHost<R> {
         _file: &std::path::Path,
         _extension: &str,
         _mime_type: &str,
-    ) -> Result<String> {
+    ) -> Result<Saved> {
+        Err(Error::Unsupported)
+    }
+
+    pub fn open_uri(&self, _uri: &str) -> Result<()> {
+        Err(Error::Unsupported)
+    }
+
+    pub fn take_shared_file(&self) -> Result<Option<SharedFile>> {
         Err(Error::Unsupported)
     }
 

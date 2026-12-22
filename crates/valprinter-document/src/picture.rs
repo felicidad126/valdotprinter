@@ -7,7 +7,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbImage};
 use valprinter_core::pcl3gui::PageLayout;
 
-use crate::placement::Placement;
+use crate::placement::{Placement, Turn};
 use crate::{Error, Result};
 
 /// A decoded image: upright, 8-bit RGB, transparent parts on white.
@@ -36,10 +36,13 @@ impl Picture {
 
     pub fn place(&self, placement: &Placement, layout: &PageLayout) -> PictureRows<'_> {
         let (w, h) = self.0.dimensions();
-        let (w, h) = if placement.turned { (h, w) } else { (w, h) };
+        let (w, h) = match placement.turn {
+            Turn::None => (w, h),
+            _ => (h, w),
+        };
         PictureRows {
             picture: &self.0,
-            turned: placement.turned,
+            turn: placement.turn,
             columns: Taps::all(layout.width, placement.x, placement.scale, w),
             y: placement.y,
             scale: placement.scale,
@@ -68,7 +71,7 @@ fn on_white(image: DynamicImage) -> RgbImage {
 /// averaged rather than skipped when reduced.
 pub struct PictureRows<'a> {
     picture: &'a RgbImage,
-    turned: bool,
+    turn: Turn,
     /// For each printed column, the image columns it mixes. `None` is blank paper.
     columns: Vec<Option<Taps>>,
     y: f64,
@@ -121,11 +124,10 @@ impl PictureRows<'_> {
                 };
                 let mut sum = [0f32; 3];
                 for (x, weight) in taps.iter() {
-                    // A quarter turn counterclockwise puts the image's right edge on top.
-                    let pixel = if self.turned {
-                        self.picture.get_pixel(self.picture.width() - 1 - y, x)
-                    } else {
-                        self.picture.get_pixel(x, y)
+                    let pixel = match self.turn {
+                        Turn::None => self.picture.get_pixel(x, y),
+                        Turn::Left => self.picture.get_pixel(self.picture.width() - 1 - y, x),
+                        Turn::Right => self.picture.get_pixel(y, self.picture.height() - 1 - x),
                     };
                     for (s, v) in sum.iter_mut().zip(pixel.0) {
                         *s += f32::from(v) * weight;

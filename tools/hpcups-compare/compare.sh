@@ -31,12 +31,19 @@ cases=(
   "letter draft color blank 2"
   "f4 normal grayscale edges 1"
   "a4 normal color noise 1"
+  "4r normal color photo 1"
+  "4r best color mixed 1"
 )
 if [ $# -gt 0 ]; then cases=("$@"); fi
 
 ppdc -z -d "$work" "$drv" 2>/dev/null
-ppd="$work/hp-deskjet_2300_series.ppd.gz"
-test -f "$ppd" || { echo "no DeskJet 2300 PPD in $drv" >&2; exit 1; }
+source="$work/hp-deskjet_2300_series.ppd.gz"
+test -f "$source" || { echo "no DeskJet 2300 PPD in $drv" >&2; exit 1; }
+# This PPD writes "/MediaType/cupsMediaType 5" where HPLIP's others have
+# "/MediaType(Glossy)/cupsMediaType 5". libcups then drops the number, so hpcups would treat
+# photo paper as plain. Without the empty key the printer gets what HP meant.
+ppd="$work/deskjet_2300.ppd"
+zcat "$source" | sed 's|<</MediaType/cupsMediaType|<</cupsMediaType|' >"$ppd"
 cc -O2 -Wall -Wno-deprecated-declarations -o "$work/mkraster" "$here/mkraster.c" -lcups
 cargo build --quiet --release --manifest-path "$root/Cargo.toml" -p valprinter-core --example pcl3gui_dump
 dump="$root/target/release/examples/pcl3gui_dump"
@@ -44,7 +51,8 @@ dump="$root/target/release/examples/pcl3gui_dump"
 failed=0
 for case in "${cases[@]}"; do
   read -r media quality color pattern pages <<<"$case"
-  case $media in a4) size=A4 ;; letter) size=Letter ;; legal) size=Legal ;; f4) size=8.5x13 ;; esac
+  case $media in a4) size=A4 ;; letter) size=Letter ;; legal) size=Legal ;; f4) size=8.5x13 ;; 4r) size=Photo4x6 ;; esac
+  case $media in 4r) paper=Glossy ;; *) paper=Plain ;; esac
   case $quality in draft) mode=FastDraft ;; normal) mode=Normal ;; best) mode=Best ;; esac
   case $color in color) model=RGB ;; grayscale) model=KGray ;; esac
 
@@ -53,7 +61,7 @@ for case in "${cases[@]}"; do
   mkfifo "$work/rgb" "$work/ras"
   "$dump" "$media" "$quality" "$color" "$pattern" "$pages" "$work/rgb" "$work/ours.pcl" >"$work/ours.layout" &
   dump_pid=$!
-  "$work/mkraster" "$ppd" "$size" "$mode" "$model" "$work/rgb" "$pages" "$work/ras" >"$work/cups.layout" &
+  "$work/mkraster" "$ppd" "$size" "$paper" "$mode" "$model" "$work/rgb" "$pages" "$work/ras" >"$work/cups.layout" &
   raster_pid=$!
   PPD="$ppd" "$hpcups" 1 valprinter hpcups-compare 1 "" "$work/ras" >"$work/hpcups.pcl" 2>"$work/hpcups.log" &
   hpcups_pid=$!

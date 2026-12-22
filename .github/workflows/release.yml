@@ -2,16 +2,13 @@
 # draft GitHub Release. Publish the draft by hand after checking it; the updater only sees
 # published releases ("releases/latest").
 #
-# Start it either way:
-# - Actions, Release, Run workflow on main. The draft is for v<version in package.json>, and
-#   the tag is made from that commit when the draft is published.
-# - Push a tag that matches the version in package.json, e.g. `git tag v0.1.0`.
+# Start it from Actions, Release, Run workflow on main. The draft is for v<version in
+# package.json>, and the tag is made from that commit when the draft is published. (Tags do
+# not start it: publishing makes one, and that run could only fail.)
 # Secrets it needs are listed in docs/RELEASING.md.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -86,20 +83,13 @@ jobs:
         run: |
           version=$(node -p "require('./package.json').version")
           tag="v$version"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
-            if [ "$GITHUB_REF_NAME" != "main" ]; then
-              echo "::error::Jalankan Release dari branch main, bukan $GITHUB_REF_NAME."
-              exit 1
-            fi
-            if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
-              echo "::error::Tag $tag sudah ada. Naikkan version di package.json untuk rilis baru."
-              exit 1
-            fi
-          else
-            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
-              echo "::error::Tag $GITHUB_REF_NAME tidak sama dengan versi $tag di package.json."
-              exit 1
-            fi
+          if [ "$GITHUB_REF_NAME" != "main" ]; then
+            echo "::error::Jalankan Release dari branch main, bukan $GITHUB_REF_NAME."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "::error::Tag $tag sudah ada. Naikkan version di package.json untuk rilis baru."
+            exit 1
           fi
           notes="Windows: jalankan ValPrinter_${version}_x64-setup.exe. Android/MatePad: pasang APK. Panduan ada di README."
           if [ "$ANDROID_KEY" = "temporary" ]; then
@@ -182,6 +172,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          # Maven Central turns busy runners away now and then (429).
+          cache: gradle
       - uses: android-actions/setup-android@v4
       - name: Install NDK
         run: |

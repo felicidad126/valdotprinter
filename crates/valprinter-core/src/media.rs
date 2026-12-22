@@ -11,10 +11,15 @@ pub enum MediaSize {
     /// Folio, 215 × 330 mm, common in Indonesian offices.
     F4,
     Legal,
+    /// 4 × 6 in photo paper, sold as 4R.
+    #[serde(rename = "photo_4r")]
+    Photo4R,
 }
 
 impl MediaSize {
-    pub const ALL: [MediaSize; 4] = [Self::A4, Self::Letter, Self::F4, Self::Legal];
+    pub const ALL: [MediaSize; 5] = [Self::A4, Self::F4, Self::Letter, Self::Legal, Self::Photo4R];
+    /// What fits an office copier's job: everything but photo paper.
+    pub const DOCUMENTS: [MediaSize; 4] = [Self::A4, Self::F4, Self::Letter, Self::Legal];
 
     /// Size in tenths of a millimetre (width, height), portrait.
     pub const fn tenth_mm(self) -> (u32, u32) {
@@ -23,6 +28,7 @@ impl MediaSize {
             Self::Letter => (2159, 2794),
             Self::F4 => (2150, 3300),
             Self::Legal => (2159, 3556),
+            Self::Photo4R => (1016, 1524),
         }
     }
 
@@ -38,6 +44,7 @@ impl MediaSize {
             Self::Letter => "Letter",
             Self::F4 => "F4",
             Self::Legal => "Legal",
+            Self::Photo4R => "Foto 4R",
         }
     }
 }
