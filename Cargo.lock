@@ -2147,6 +2147,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4471,7 +4477,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-valprinter-usb"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "tauri",
@@ -4989,7 +4995,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "log",
  "serde",
@@ -5006,8 +5012,9 @@ dependencies = [
 
 [[package]]
 name = "valprinter-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
+ "jpeg-encoder",
  "log",
  "png",
  "serde",
@@ -5018,7 +5025,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -5032,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-usb"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "log",
  "nusb",
@@ -5042,12 +5049,13 @@ dependencies = [
 
 [[package]]
 name = "valprinter-win"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "log",
  "thiserror 2.0.21",
  "valprinter-core",
  "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

@@ -13,16 +13,15 @@ log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
+    "Win32_Devices_ImageAcquisition",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Printing",
     "Win32_Security",
-    "Devices_Enumeration",
-    "Devices_Scanners",
-    "Foundation",
-    "Foundation_Collections",
-    "Graphics_Imaging",
-    "Storage",
-    "Storage_Search",
-    "Storage_Streams",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_SystemInformation",
+    "Win32_System_Variant",
 ] }
+# The code #[implement] generates names this crate directly.
+windows-core = "0.101"

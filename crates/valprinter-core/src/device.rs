@@ -35,11 +35,17 @@ pub enum PrinterStatus {
     NotFound,
     /// Plugged in, but Android has not granted USB access yet.
     NeedsPermission { device_name: String },
-    /// Ready to print. `scan` says whether scanning is available on this device too.
+    /// Installed in Windows, but Windows marks it offline: unplugged, switched off, or set
+    /// to work offline. Jobs would wait in the queue instead of printing.
+    Offline { name: String },
+    /// Ready to print. `scan` says whether scanning is available on this device too, and
+    /// `scan_problem` why it is not.
     Ready {
         name: String,
         connection: Connection,
         scan: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scan_problem: Option<String>,
     },
     /// The platform cannot talk to the printer at all (for example a desktop OS other than
     /// Windows in Phase 1).
@@ -72,9 +78,14 @@ mod tests {
             name: "DeskJet 2300 series".into(),
             connection: Connection::WindowsSpooler,
             scan: true,
+            scan_problem: None,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["state"], "ready");
         assert_eq!(json["connection"], "windows_spooler");
+        assert_eq!(
+            serde_json::from_value::<PrinterStatus>(json).unwrap(),
+            status
+        );
     }
 }

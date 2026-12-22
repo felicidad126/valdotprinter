@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -9,6 +11,10 @@ use valprinter_core::job::{
 use valprinter_core::media::MediaSize;
 
 use crate::tauri::{self, NoArgs};
+
+/// How often the status card looks at the printer again, so plugging the cable in or out
+/// shows up by itself.
+const STATUS_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -45,14 +51,37 @@ pub fn App() -> impl IntoView {
     let (notice, set_notice) = signal(None::<Notice>);
     let (busy, set_busy) = signal(false);
 
-    let refresh = move || {
-        set_status.set(None);
+    let checking = StoredValue::new(false);
+    let check = move || {
+        if checking.get_value() {
+            return;
+        }
+        checking.set_value(true);
         spawn_local(async move {
             let result = tauri::invoke::<PrinterStatus>("printer_status", &NoArgs {}).await;
-            set_status.set(Some(result));
+            checking.set_value(false);
+            // Redrawing an unchanged card would make it flicker on every check.
+            if status.get_untracked().as_ref() != Some(&result) {
+                set_status.set(Some(result));
+            }
         });
     };
-    refresh();
+    let refresh = move || {
+        set_status.set(None);
+        check();
+    };
+    check();
+    if tauri::available() {
+        set_interval(
+            move || {
+                // A running job keeps the printer to itself.
+                if !busy.get_untracked() {
+                    check();
+                }
+            },
+            STATUS_INTERVAL,
+        );
+    }
 
     // Runs one job and reports the outcome in the notice bar.
     let run = move |job: Job| {
@@ -131,18 +160,19 @@ fn StatusCard(
                     </div>
                 }
                 .into_any(),
-                Some(Ok(PrinterStatus::Ready { name, connection, scan })) => {
+                Some(Ok(PrinterStatus::Ready { name, connection, scan, scan_problem })) => {
                     let via = match connection {
                         Connection::WindowsSpooler => "Antrean printer Windows · data RAW",
                         Connection::AndroidUsbHost => "Kabel USB langsung",
                     };
-                    let scan_text = if scan { "Scan siap" } else { "Scan belum tersedia di device ini" };
+                    let scan_text = if scan { "Scan siap" } else { "Scan belum bisa dipakai" };
                     view! {
                         <div class="row">
                             <span class="dot ok"></span>
                             <div>
                                 <strong>"Siap · " {name}</strong>
                                 <p class="muted">{via} " · " {scan_text}</p>
+                                {scan_problem.map(|text| view! { <p class="muted">{text}</p> })}
                             </div>
                         </div>
                     }
@@ -157,6 +187,16 @@ fn StatusCard(
                         </div>
                     </div>
                     <button class="primary" on:click=ask_permission>"Izinkan akses USB"</button>
+                }
+                .into_any(),
+                Some(Ok(PrinterStatus::Offline { name })) => view! {
+                    <div class="row">
+                        <span class="dot warn"></span>
+                        <div>
+                            <strong>"Offline · " {name}</strong>
+                            <p class="muted">"Windows menandai printer ini offline. Cek kabel USB dan nyalakan printernya."</p>
+                        </div>
+                    </div>
                 }
                 .into_any(),
                 Some(Ok(PrinterStatus::NotFound)) => view! {

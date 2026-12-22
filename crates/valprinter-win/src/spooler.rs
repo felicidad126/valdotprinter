@@ -34,8 +34,15 @@ impl PrintQueue {
         self.port.starts_with("USB")
     }
 
+    /// Whether Windows shows the printer as offline: unplugged, off, or set to work offline.
     pub fn is_offline(&self) -> bool {
-        self.status & STATUS_OFFLINE != 0 || self.attributes & ATTRIBUTE_WORK_OFFLINE != 0
+        self.status & STATUS_OFFLINE != 0 || self.holds_jobs()
+    }
+
+    /// Whether the spooler keeps new jobs in the queue instead of printing them. Windows
+    /// sets this by itself when a USB printer is unplugged.
+    pub fn holds_jobs(&self) -> bool {
+        self.attributes & ATTRIBUTE_WORK_OFFLINE != 0
     }
 }
 
@@ -71,14 +78,18 @@ pub fn list_queues() -> Result<Vec<PrintQueue>> {
         .collect())
 }
 
-/// The DeskJet 2300 queue, preferring one on a USB port.
+/// The DeskJet 2300 queue to use, if one is installed.
 pub fn find_deskjet_queue() -> Result<Option<PrintQueue>> {
-    let mut queues: Vec<_> = list_queues()?
+    Ok(pick_deskjet(list_queues()?))
+}
+
+/// Windows adds a second queue ("Copy 1") when the printer moves to another USB port and
+/// leaves the first one behind, offline. So an online queue comes first, then one on USB.
+fn pick_deskjet(queues: Vec<PrintQueue>) -> Option<PrintQueue> {
+    queues
         .into_iter()
         .filter(PrintQueue::is_deskjet_2300)
-        .collect();
-    queues.sort_by_key(|q| !q.is_usb());
-    Ok(queues.into_iter().next())
+        .min_by_key(|q| (q.is_offline(), !q.is_usb()))
 }
 
 /// Sends `data` to `queue` as one RAW job. Returns the number of bytes the spooler took.
@@ -217,4 +228,49 @@ fn last_error(call: &str) -> Error {
         "{call}: {}",
         windows::core::Error::from_thread().message()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn queue(name: &str, port: &str, attributes: u32) -> PrintQueue {
+        PrintQueue {
+            name: name.into(),
+            port: port.into(),
+            driver: "HP DeskJet 2300 series".into(),
+            status: 0,
+            attributes,
+        }
+    }
+
+    #[test]
+    fn a_plugged_in_queue_wins_over_the_one_left_behind() {
+        let left_behind = queue("HP", "USB001", ATTRIBUTE_WORK_OFFLINE);
+        let current = queue("HP (Copy 1)", "USB002", 0);
+        let network = queue("HP di jaringan", "WSD-1", 0);
+        let other = PrintQueue {
+            driver: "Microsoft Print To PDF".into(),
+            ..queue("Microsoft Print to PDF", "PORTPROMPT:", 0)
+        };
+
+        let picked = pick_deskjet(vec![
+            other.clone(),
+            left_behind.clone(),
+            network,
+            current.clone(),
+        ]);
+        assert_eq!(picked, Some(current));
+        // Unplugged altogether: still found, so the app can say it is offline.
+        let picked = pick_deskjet(vec![other.clone(), left_behind.clone()]).unwrap();
+        assert!(picked.is_offline() && picked.holds_jobs());
+        assert_eq!(pick_deskjet(vec![other]), None);
+    }
+
+    #[test]
+    fn lists_the_queues_of_this_windows() {
+        for queue in list_queues().unwrap() {
+            println!("{queue:?}");
+        }
+    }
 }

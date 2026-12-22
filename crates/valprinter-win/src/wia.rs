@@ -1,255 +1,290 @@
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+//! Scanning through the WIA 2.0 COM interfaces, the ones Windows Fax and Scan and other
+//! desktop scan apps use. The page arrives as a BMP, the one format every flatbed driver
+//! has to support, and `valprinter-core` turns it into the user's file.
+//!
+//! v0.1.0 used `Windows.Devices.Scanners` instead. On a real DeskJet 2335 that failed with
+//! "An async operation was not properly started" and "The parameter is incorrect", without
+//! saying which step went wrong. Here every step names itself in its error.
 
-use windows::Devices::Enumeration::DeviceInformation;
-use windows::Devices::Scanners::{
-    ImageScanner, ImageScannerAutoCroppingMode, ImageScannerColorMode,
-    ImageScannerFlatbedConfiguration, ImageScannerFormat, ImageScannerResolution,
-    ImageScannerScanSource,
-};
-use windows::Foundation::Rect;
-use windows::Graphics::Imaging::{
-    BitmapAlphaMode, BitmapDecoder, BitmapPixelFormat, BitmapTransform, ColorManagementMode,
-    ExifOrientationMode,
-};
-use windows::Storage::{FileAccessMode, StorageFile, StorageFolder};
-use windows::core::HSTRING;
+mod props;
+#[cfg(test)]
+mod tests;
+mod transfer;
 
-use valprinter_core::copy::ScanImage;
+use windows::Win32::Devices::ImageAcquisition::{
+    IWiaDevMgr2, IWiaItem2, IWiaPropertyStorage, IWiaTransfer, WIA_CATEGORY_FLATBED,
+    WIA_DATA_COLOR, WIA_DATA_GRAYSCALE, WIA_DEVINFO_ENUM_LOCAL, WIA_DIP_DEV_ID, WIA_DIP_DEV_NAME,
+    WIA_ERROR_BUSY, WIA_ERROR_COVER_OPEN, WIA_ERROR_DEVICE_COMMUNICATION, WIA_ERROR_DEVICE_LOCKED,
+    WIA_ERROR_EXCEPTION_IN_DRIVER, WIA_ERROR_GENERAL_ERROR, WIA_ERROR_INCORRECT_HARDWARE_SETTING,
+    WIA_ERROR_INVALID_DRIVER_RESPONSE, WIA_ERROR_OFFLINE, WIA_ERROR_USER_INTERVENTION,
+    WIA_ERROR_WARMING_UP, WIA_INTENT_IMAGE_TYPE_COLOR, WIA_INTENT_IMAGE_TYPE_GRAYSCALE,
+    WIA_IPA_DATATYPE, WIA_IPA_FORMAT, WIA_IPA_TYMED, WIA_IPS_CUR_INTENT, WIA_IPS_XEXTENT,
+    WIA_IPS_XPOS, WIA_IPS_XRES, WIA_IPS_YEXTENT, WIA_IPS_YPOS, WIA_IPS_YRES,
+    WIA_S_NO_DEVICE_AVAILABLE, WiaDevMgr2, WiaImgFmt_BMP,
+};
+use windows::Win32::Foundation::{ERROR_SERVICE_DISABLED, RPC_E_CHANGED_MODE};
+use windows::Win32::System::Com::{
+    CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    TYMED_FILE,
+};
+use windows::core::{BSTR, HRESULT, Interface};
+
 use valprinter_core::device::WINDOWS_MODEL_NAME;
-use valprinter_core::job::{ColorMode, ScanFormat, ScanSettings};
+use valprinter_core::job::{ColorMode, ScanSettings};
 use valprinter_core::media::MediaSize;
+use valprinter_core::scan_file::{Pixels, bmp, jpeg};
 
 use crate::{Error, Result};
+use props::Props;
+use transfer::Receiver;
 
-/// What a copy asks the driver for, best first. JPEG smears text edges, and the copy would
-/// print the smear, so it is the last resort.
-const COPY_FORMATS: [ImageScannerFormat; 4] = [
-    ImageScannerFormat::Png,
-    ImageScannerFormat::DeviceIndependentBitmap,
-    ImageScannerFormat::Tiff,
-    ImageScannerFormat::Jpeg,
-];
-
-/// The HP scanner as WIA exposes it.
+/// The HP scanner as WIA lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scanner {
     pub name: String,
-    inner: ImageScanner,
+    id: String,
 }
 
-/// Finds the DeskJet 2300's scanner. `None` means the HP scan driver is not installed or the
-/// printer is unplugged; the installer then offers the WinUSB fallback (PRD DV-9).
+/// One scanned page.
+#[derive(Debug)]
+pub struct Scan {
+    pub pixels: Pixels,
+    /// The resolution the driver really used, in both directions.
+    pub dpi: u32,
+}
+
+/// Finds the DeskJet 2300's scanner among the connected ones. `None` means the HP scan
+/// driver is not installed or the printer is unplugged. This only reads WIA's device list
+/// and does not open the scanner, so it is safe to call while a scan runs.
 pub fn find_scanner() -> Result<Option<Scanner>> {
-    let selector = ImageScanner::GetDeviceSelector().map_err(scan_err)?;
-    let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)
-        .and_then(|op| op.join())
-        .map_err(scan_err)?;
-    for info in devices {
-        let name = info.Name().map_err(scan_err)?.to_string_lossy();
-        if !name.contains(WINDOWS_MODEL_NAME) {
-            continue;
+    let _com = Apartment::enter()?;
+    let step = failed("membaca daftar scanner");
+    let devices = match unsafe { manager()?.EnumDeviceInfo(WIA_DEVINFO_ENUM_LOCAL as i32) } {
+        Err(err) if err.code() == WIA_S_NO_DEVICE_AVAILABLE => return Ok(None),
+        devices => devices.map_err(&step)?,
+    };
+    loop {
+        let (mut device, mut fetched) = (None, 0);
+        unsafe { devices.Next(1, &mut device, &mut fetched) }.map_err(&step)?;
+        let Some(device) = device else {
+            return Ok(None);
+        };
+        let props = Props(&device);
+        let name = props.string(WIA_DIP_DEV_NAME).map_err(&step)?;
+        if name.contains(WINDOWS_MODEL_NAME) {
+            let id = props.string(WIA_DIP_DEV_ID).map_err(&step)?;
+            return Ok(Some(Scanner { name, id }));
         }
-        let id = info.Id().map_err(scan_err)?;
-        let inner = ImageScanner::FromIdAsync(&id)
-            .and_then(|op| op.join())
-            .map_err(scan_err)?;
-        return Ok(Some(Scanner { name, inner }));
+        log::debug!("WIA device {name:?} is not the DeskJet 2300");
     }
-    Ok(None)
 }
 
 impl Scanner {
-    /// Scans one page from the flatbed into `folder` and returns the files WIA wrote.
-    pub fn scan_flatbed(&self, settings: &ScanSettings, folder: &Path) -> Result<Vec<PathBuf>> {
-        let wanted = match settings.format {
-            ScanFormat::Pdf => ImageScannerFormat::Pdf,
-            ScanFormat::Jpeg => ImageScannerFormat::Jpeg,
-            ScanFormat::Png => ImageScannerFormat::Png,
-        };
-        // Not every driver writes PDF itself; fall back to JPEG and let the app wrap it.
-        let files = self.scan_files(settings, &[wanted, ImageScannerFormat::Jpeg], folder)?;
-        files
-            .iter()
-            .map(|file| Ok(PathBuf::from(file.Path().map_err(scan_err)?.to_os_string())))
-            .collect()
-    }
-
-    /// Scans one page for a copy and reads it back as RGB. WIA only writes files, so the
-    /// scan goes through a fresh folder under `work_dir`, removed again before this returns.
-    pub fn scan_image(&self, settings: &ScanSettings, work_dir: &Path) -> Result<ScanImage> {
-        let folder = WorkFolder::create(work_dir)?;
-        let files = self.scan_files(settings, &COPY_FORMATS, &folder.0)?;
-        let file = files
-            .first()
-            .ok_or_else(|| Error::Scanner("scanner tidak menghasilkan file".into()))?;
-        let resolution = self
-            .inner
-            .FlatbedConfiguration()
-            .and_then(|config| config.ActualResolution())
-            .unwrap_or_default();
-        let image = decode(file, resolution).map_err(scan_err)?;
-        image
-            .validate()
-            .map_err(|e| Error::Scanner(e.to_string()))?;
-        log::info!(
-            "scanned {}×{} px at {}×{} dpi",
-            image.width,
-            image.height,
-            image.dpi_x,
-            image.dpi_y
-        );
-        Ok(image)
-    }
-
-    /// Sets the flatbed up for `settings`, scans one page into `folder` and returns the files.
-    /// `formats` is the driver's file format in order of preference.
-    fn scan_files(
-        &self,
-        settings: &ScanSettings,
-        formats: &[ImageScannerFormat],
-        folder: &Path,
-    ) -> Result<Vec<StorageFile>> {
+    /// Scans one page from the flatbed.
+    pub fn scan(&self, settings: &ScanSettings) -> Result<Scan> {
         settings
             .validate()
             .map_err(|e| Error::Scanner(e.to_string()))?;
-        let config = self.inner.FlatbedConfiguration().map_err(scan_err)?;
-
-        let format = formats
-            .iter()
-            .copied()
-            .find(|&f| config.IsFormatSupported(f).unwrap_or(false))
-            .unwrap_or(ImageScannerFormat::Jpeg);
-        if formats.first() != Some(&format) {
-            log::warn!(
-                "driver cannot write {:?}, scanning to {format:?}",
-                formats[0]
-            );
-        }
-        config.SetFormat(format).map_err(scan_err)?;
-        config
-            .SetDesiredResolution(ImageScannerResolution {
-                DpiX: settings.dpi as f32,
-                DpiY: settings.dpi as f32,
-            })
-            .map_err(scan_err)?;
-        config
-            .SetColorMode(match settings.color {
-                ColorMode::Color => ImageScannerColorMode::Color,
-                ColorMode::Grayscale => ImageScannerColorMode::Grayscale,
-            })
-            .map_err(scan_err)?;
-        // The whole platen is the fallback: a copy still lines up, it just scans more glass.
-        if let Err(err) = select_paper(&config, settings.media) {
-            log::warn!(
-                "scanning the whole platen, scan region rejected: {}",
-                err.message()
-            );
-        }
-
-        let folder = StorageFolder::GetFolderFromPathAsync(&HSTRING::from(folder))
-            .and_then(|op| op.join())
-            .map_err(scan_err)?;
-        let result = self
-            .inner
-            .ScanFilesToFolderAsync(ImageScannerScanSource::Flatbed, &folder)
-            .and_then(|op| op.join())
-            .map_err(scan_err)?;
-        Ok(result
-            .ScannedFiles()
-            .map_err(scan_err)?
-            .into_iter()
-            .collect())
+        log::info!(
+            "scanning on {:?} ({}) with {settings:?}",
+            self.name,
+            self.id
+        );
+        let _com = Apartment::enter()?;
+        let root = unsafe { manager()?.CreateDevice(0, &BSTR::from(self.id.as_str())) }
+            .map_err(failed("membuka scanner"))?;
+        let flatbed: IWiaPropertyStorage = flatbed(&root)?
+            .cast()
+            .map_err(failed("membaca pengaturan scanner"))?;
+        acquire(&flatbed, settings)
     }
+}
+
+fn manager() -> Result<IWiaDevMgr2> {
+    unsafe { CoCreateInstance(&WiaDevMgr2, None, CLSCTX_LOCAL_SERVER) }
+        .map_err(failed("menghubungi layanan WIA"))
+}
+
+/// The scanner's glass, a child of the device's root item.
+fn flatbed(root: &IWiaItem2) -> Result<IWiaItem2> {
+    let step = failed("mencari kaca scanner");
+    let children = unsafe { root.EnumChildItems(None) }.map_err(&step)?;
+    loop {
+        let (mut item, mut fetched) = (None, 0);
+        unsafe { children.Next(1, &mut item, &mut fetched) }.map_err(&step)?;
+        let Some(item) = item else {
+            return Err(Error::Scanner(
+                "driver scan tidak menyediakan kaca scanner (flatbed)".into(),
+            ));
+        };
+        let category = unsafe { item.GetItemCategory() }.map_err(&step)?;
+        if category == WIA_CATEGORY_FLATBED {
+            return Ok(item);
+        }
+        log::info!("skipping WIA item of category {category:?}");
+    }
+}
+
+/// Sets `flatbed` up for `settings`, scans, and decodes what the driver sends.
+fn acquire(flatbed: &IWiaPropertyStorage, settings: &ScanSettings) -> Result<Scan> {
+    let dpi = configure(&Props(flatbed), settings)?;
+
+    let transfer: IWiaTransfer = flatbed.cast().map_err(failed("menyiapkan scan"))?;
+    let receiver = Receiver::new();
+    unsafe { transfer.Download(0, &receiver.callback()) }.map_err(failed("memindai"))?;
+    let image = receiver
+        .take_image()
+        .ok_or_else(|| Error::Scanner("scanner tidak mengirim gambar".into()))?;
+    log::info!("WIA sent {} bytes at {dpi} dpi", image.len());
+
+    let mut pixels = decode(image)?;
+    if settings.color == ColorMode::Grayscale {
+        pixels = pixels.into_gray();
+    }
+    log::info!(
+        "scanned {}×{} px, {} component(s)",
+        pixels.width,
+        pixels.height,
+        pixels.components
+    );
+    Ok(Scan { pixels, dpi })
+}
+
+/// Writes the scan settings, in the order WIA wants them: each one narrows the valid
+/// values of the next. Returns the resolution the driver settled on.
+///
+/// Only the resolution can fail the scan. The other settings have a usable fallback, and
+/// what the driver sends is checked afterwards anyway.
+fn configure(props: &Props, settings: &ScanSettings) -> Result<u32> {
+    let optional = |what: &str, result: windows::core::Result<()>| {
+        if let Err(err) = &result {
+            log::warn!("driver rejected {what}: {}", describe(err));
+        }
+        result.is_ok()
+    };
+    optional("BMP", props.set_guid(WIA_IPA_FORMAT, &WiaImgFmt_BMP));
+    optional("file transfer", props.set(WIA_IPA_TYMED, TYMED_FILE.0));
+
+    let (data_type, intent) = match settings.color {
+        ColorMode::Color => (WIA_DATA_COLOR, WIA_INTENT_IMAGE_TYPE_COLOR),
+        ColorMode::Grayscale => (WIA_DATA_GRAYSCALE, WIA_INTENT_IMAGE_TYPE_GRAYSCALE),
+    };
+    if !optional("data type", props.set(WIA_IPA_DATATYPE, data_type as i32)) {
+        optional("intent", props.set(WIA_IPS_CUR_INTENT, intent as i32));
+    }
+
+    let step = failed("mengatur resolusi");
+    for id in [WIA_IPS_XRES, WIA_IPS_YRES] {
+        props.set_closest(id, settings.dpi as i32).map_err(&step)?;
+    }
+    let x = props.number(WIA_IPS_XRES).map_err(&step)?;
+    let y = props.number(WIA_IPS_YRES).map_err(&step)?;
+    let dpi = u32::try_from(x)
+        .ok()
+        .filter(|&dpi| dpi > 0 && x == y)
+        .ok_or_else(|| Error::Scanner(format!("driver memilih resolusi {x}×{y} dpi")))?;
+    if dpi != settings.dpi {
+        log::warn!("driver scans at {dpi} dpi instead of {}", settings.dpi);
+    }
+
+    // The whole platen is the fallback: a copy still lines up, it just scans more glass.
+    optional("scan area", select_paper(props, settings.media, dpi));
+    Ok(dpi)
 }
 
 /// Scans the paper's area from the platen's origin corner rather than the whole glass. F4
 /// and Legal are longer than the 2335's glass, so they get as much as it holds.
-fn select_paper(
-    config: &ImageScannerFlatbedConfiguration,
-    media: MediaSize,
-) -> windows::core::Result<()> {
-    // The driver ignores the region unless auto-cropping is off.
-    if config
-        .IsAutoCroppingModeSupported(ImageScannerAutoCroppingMode::Disabled)
-        .unwrap_or(false)
-    {
-        config.SetAutoCroppingMode(ImageScannerAutoCroppingMode::Disabled)?;
-    }
-    let max = config.MaxScanArea()?;
-    let (width, height) = media.tenth_mm();
-    config.SetSelectedScanRegion(Rect {
-        X: 0.0,
-        Y: 0.0,
-        // Inches, which are 254 tenths of a millimetre.
-        Width: (width as f32 / 254.0).min(max.Width),
-        Height: (height as f32 / 254.0).min(max.Height),
-    })
+fn select_paper(props: &Props, media: MediaSize, dpi: u32) -> windows::core::Result<()> {
+    let (width, height) = media.pixels(dpi);
+    props.set_closest(WIA_IPS_XPOS, 0)?;
+    props.set_closest(WIA_IPS_YPOS, 0)?;
+    props.set_closest(WIA_IPS_XEXTENT, width as i32)?;
+    props.set_closest(WIA_IPS_YEXTENT, height as i32)
 }
 
-/// Reads a scanned file back as 8-bit RGB through WIC, which decodes any format the
-/// driver may have written.
-fn decode(file: &StorageFile, scanned: ImageScannerResolution) -> windows::core::Result<ScanImage> {
-    let stream = file.OpenAsync(FileAccessMode::Read)?.join()?;
-    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
-    let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
-    // WIA reports the resolution it scanned at; the file's own tag is the fallback.
-    let dpi = |reported: f32, tagged: f64| {
-        let dpi = if reported > 0.0 {
-            f64::from(reported)
-        } else {
-            tagged
-        };
-        dpi.round() as u32
+/// A driver that ignores the BMP request most likely sends its own JPEG.
+fn decode(image: Vec<u8>) -> Result<Pixels> {
+    let pixels = if bmp::is_bmp(&image) {
+        bmp::decode(image)
+    } else if image.starts_with(&[0xFF, 0xD8]) {
+        jpeg::decode(&image)
+    } else {
+        let start = &image[..image.len().min(8)];
+        return Err(Error::Scanner(format!(
+            "format gambar tidak dikenal ({start:02X?})"
+        )));
     };
-    let dpi_x = dpi(scanned.DpiX, decoder.DpiX()?);
-    let dpi_y = dpi(scanned.DpiY, decoder.DpiY()?);
-
-    let rgba = decoder
-        .GetPixelDataTransformedAsync(
-            BitmapPixelFormat::Rgba8,
-            BitmapAlphaMode::Ignore,
-            &BitmapTransform::new()?,
-            ExifOrientationMode::IgnoreExifOrientation,
-            ColorManagementMode::ColorManageToSRgb,
-        )?
-        .join()?
-        .DetachPixelData()?;
-    let mut pixels = Vec::with_capacity(width as usize * height as usize * 3);
-    for px in rgba.as_chunks::<4>().0 {
-        pixels.extend_from_slice(&px[..3]);
-    }
-    Ok(ScanImage {
-        width,
-        height,
-        dpi_x,
-        dpi_y,
-        pixels,
-    })
+    pixels.map_err(|e| Error::Scanner(e.to_string()))
 }
 
-/// A folder for one scan, deleted with whatever WIA wrote into it.
-struct WorkFolder(PathBuf);
+/// Keeps COM initialised on this thread. Declare it before any COM object, so that it is
+/// dropped after them.
+struct Apartment {
+    entered: bool,
+}
 
-impl WorkFolder {
-    fn create(parent: &Path) -> Result<Self> {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let path = parent.join(format!("scan-{}-{stamp}", std::process::id()));
-        std::fs::create_dir_all(&path)
-            .map_err(|e| Error::Scanner(format!("folder sementara {}: {e}", path.display())))?;
-        Ok(Self(path))
+impl Apartment {
+    fn enter() -> Result<Self> {
+        let result = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        // The thread already belongs to a single-threaded apartment, which works as well.
+        if result == RPC_E_CHANGED_MODE {
+            return Ok(Self { entered: false });
+        }
+        result.ok().map_err(failed("menyiapkan COM"))?;
+        Ok(Self { entered: true })
     }
 }
 
-impl Drop for WorkFolder {
+impl Drop for Apartment {
     fn drop(&mut self) {
-        if let Err(err) = std::fs::remove_dir_all(&self.0) {
-            log::warn!("could not remove {}: {err}", self.0.display());
+        if self.entered {
+            unsafe { CoUninitialize() };
         }
     }
 }
 
-fn scan_err(err: windows::core::Error) -> Error {
-    Error::Scanner(err.message())
+/// Turns a COM error into "gagal <step>: <reason> (<code>)", so a report from the user
+/// says where the scan stopped.
+fn failed(step: &'static str) -> impl Fn(windows::core::Error) -> Error {
+    move |err| Error::Scanner(format!("gagal {step}: {}", describe(&err)))
+}
+
+fn describe(err: &windows::core::Error) -> String {
+    let code = err.code();
+    let reason = match explain(code) {
+        Some(reason) => reason.to_string(),
+        None => err.message(),
+    };
+    // Windows has no text for some codes, such as those of a missing COM class.
+    let reason = match reason.trim() {
+        "" => "error tidak dikenal",
+        reason => reason,
+    };
+    format!("{reason} (0x{:08X})", code.0)
+}
+
+/// What the user can do about the errors Windows has no useful text for.
+fn explain(code: HRESULT) -> Option<&'static str> {
+    Some(match code {
+        WIA_ERROR_OFFLINE => "Scanner offline. Cek kabel USB dan daya printer.",
+        WIA_ERROR_BUSY | WIA_ERROR_DEVICE_LOCKED => {
+            "Scanner sedang dipakai. Tutup app scan lain, tunggu sebentar, lalu coba lagi."
+        }
+        WIA_ERROR_WARMING_UP => "Scanner sedang bersiap. Tunggu sebentar lalu coba lagi.",
+        WIA_ERROR_COVER_OPEN => "Tutup scanner terbuka.",
+        WIA_ERROR_USER_INTERVENTION => "Printer butuh perhatian. Cek lampu dan layar printer.",
+        WIA_ERROR_DEVICE_COMMUNICATION => {
+            "Komunikasi dengan scanner terputus. Cabut lalu colok lagi kabel USB."
+        }
+        WIA_ERROR_GENERAL_ERROR
+        | WIA_ERROR_EXCEPTION_IN_DRIVER
+        | WIA_ERROR_INVALID_DRIVER_RESPONSE
+        | WIA_ERROR_INCORRECT_HARDWARE_SETTING => {
+            "Driver scan HP bermasalah. Matikan lalu nyalakan printer, dan coba lagi."
+        }
+        code if code == ERROR_SERVICE_DISABLED.to_hresult() => {
+            "Layanan Windows Image Acquisition (WIA) dimatikan di laptop ini."
+        }
+        _ => return None,
+    })
 }

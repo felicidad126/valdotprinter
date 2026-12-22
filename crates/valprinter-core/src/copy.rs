@@ -5,7 +5,7 @@
 
 use crate::job::{CopySettings, PrintQuality, PrintSettings, ScanFormat, ScanSettings};
 use crate::pcl3gui::PageLayout;
-use crate::scan_file::jpeg;
+use crate::scan_file::{Pixels, jpeg};
 use crate::{Error, Result};
 
 /// Scanned paper is not pure white. Anything at least this bright prints as no ink, and
@@ -23,8 +23,8 @@ pub fn plan(copy: &CopySettings) -> (ScanSettings, PrintSettings) {
             PrintQuality::Normal | PrintQuality::Best => 300,
         },
         color: copy.color,
-        // The scan goes straight back to the printer, never to a file the user keeps. WIA
-        // writes it lossless; LEDM always sends JPEG and ignores this.
+        // The scan goes straight back to the printer, never to a file, so neither WIA nor
+        // LEDM looks at this.
         format: ScanFormat::Png,
         media: copy.media,
     };
@@ -52,13 +52,21 @@ pub struct ScanImage {
 impl ScanImage {
     /// The JPEG a LEDM scan returns, scanned at `dpi` in both directions.
     pub fn from_jpeg(jpeg: &[u8], dpi: u32) -> Result<Self> {
-        let pixels = jpeg::decode_rgb(jpeg)?;
+        Self::from_pixels(jpeg::decode_rgb(jpeg)?, dpi)
+    }
+
+    /// The pixels a WIA scan returns, scanned at `dpi` in both directions. A gray scan gets
+    /// three equal channels.
+    pub fn from_pixels(pixels: Pixels, dpi: u32) -> Result<Self> {
         let image = Self {
             width: pixels.width,
             height: pixels.height,
             dpi_x: dpi,
             dpi_y: dpi,
-            pixels: pixels.data,
+            pixels: match pixels.components {
+                1 => pixels.data.iter().flat_map(|&v| [v; 3]).collect(),
+                _ => pixels.data,
+            },
         };
         image.validate()?;
         Ok(image)

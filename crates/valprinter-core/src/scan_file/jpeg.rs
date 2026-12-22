@@ -1,15 +1,21 @@
 //! Just enough JPEG structure to wrap a scan in a PDF (frame size and colour components),
 //! the repair of a frame whose height only arrives at the end in a DNL marker, and
-//! decoding to pixels.
+//! decoding to and encoding from pixels.
 
 use std::borrow::Cow;
 
+use jpeg_encoder::{ColorType, Encoder, PixelDensity};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 
+use super::Pixels;
 use crate::{Error, Result};
+
+/// JPEG quality for a scan that arrives as raw pixels: no visible loss on text edges, at
+/// about 1 MB for an A4 page at 300 dpi.
+const QUALITY: u8 = 90;
 
 /// Size and colour components of a JPEG frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,15 +23,6 @@ pub struct Frame {
     pub width: u16,
     pub height: u16,
     pub components: u8,
-}
-
-/// A decoded JPEG: 8-bit gray (one component) or RGB, row by row.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Pixels {
-    pub width: u32,
-    pub height: u32,
-    pub components: u8,
-    pub data: Vec<u8>,
 }
 
 struct Layout {
@@ -104,6 +101,26 @@ fn decode_into(data: &[u8], always_rgb: bool) -> Result<Pixels> {
         components,
         data: pixels,
     })
+}
+
+/// Encodes a scan taken at `dpi`.
+pub fn encode(pixels: &Pixels, dpi: u32) -> Result<Vec<u8>> {
+    let size = |px: u32| u16::try_from(px).map_err(|_| bad("gambar terlalu besar"));
+    let (width, height) = (size(pixels.width)?, size(pixels.height)?);
+    let mut out = Vec::new();
+    let mut encoder = Encoder::new(&mut out, QUALITY);
+    if let Ok(dpi) = u16::try_from(dpi) {
+        encoder.set_density(PixelDensity::dpi(dpi));
+    }
+    let color = if pixels.components == 1 {
+        ColorType::Luma
+    } else {
+        ColorType::Rgb
+    };
+    encoder
+        .encode(&pixels.data, width, height, color)
+        .map_err(|e| bad(&format!("tidak bisa dibuat ({e})")))?;
+    Ok(out)
 }
 
 fn layout(data: &[u8]) -> Result<Layout> {
