@@ -26,7 +26,7 @@ struct PageArgs {
     id: u32,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq)]
 struct SaveArgs {
     pages: Vec<PageChoice>,
     name: String,
@@ -82,6 +82,11 @@ impl Sheet {
                 self.picture.set(url.ok());
             }
         });
+    }
+
+    /// Signals live as long as the app, so a page that goes lets go of its picture.
+    fn forget(self) {
+        self.picture.set(None);
     }
 
     /// Width by height as turned.
@@ -161,21 +166,26 @@ impl ScanState {
         })
     }
 
+    fn to_save(self) -> SaveArgs {
+        SaveArgs {
+            pages: self.choices(),
+            name: self.name.get_untracked(),
+            format: self.settings.with_untracked(|s| s.format),
+        }
+    }
+
     fn save(self, app: App) {
         self.saving.set(true);
         app.notice.set(None);
         spawn_local(async move {
-            let args = SaveArgs {
-                pages: self.choices(),
-                name: self.name.get_untracked(),
-                format: self.settings.with_untracked(|s| s.format),
-            };
+            let args = self.to_save();
             let answer = tauri::invoke::<ScanOutcome>("scan_save", &args).await;
             app.load_history().await;
             self.saving.set(false);
             app.notice.set(Some(match answer {
                 Ok(out) => {
-                    self.saved.set(true);
+                    // Not if something was changed in the meantime.
+                    self.saved.set(self.to_save() == args);
                     let more = match out.files {
                         0 | 1 => String::new(),
                         files => format!(" dan {} file lainnya", files - 1),
@@ -219,8 +229,15 @@ impl ScanState {
             next.map(|page| page.about.id)
         });
         self.shown.set(next.unwrap_or(0));
-        self.pages
-            .update(|pages| pages.retain(|page| page.about.id != id));
+        self.pages.update(|pages| {
+            pages.retain(|page| {
+                let keep = page.about.id != id;
+                if !keep {
+                    page.forget();
+                }
+                keep
+            });
+        });
         spawn_local(async move {
             let _ = tauri::invoke::<()>("scan_remove", &PageArgs { id }).await;
         });
@@ -228,7 +245,11 @@ impl ScanState {
 
     fn clear(self, app: App) {
         self.touch(app);
-        self.pages.set(Vec::new());
+        self.pages.update(|pages| {
+            for page in pages.drain(..) {
+                page.forget();
+            }
+        });
         spawn_local(async move {
             let _ = tauri::invoke::<()>("scan_clear", &NoArgs {}).await;
         });
