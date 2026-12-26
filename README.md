@@ -7,15 +7,15 @@ App untuk print, scan, dan copy ke printer **HP DeskJet Ink Advantage 2335** (se
 
 ## Status
 
-Cetak PDF dan gambar, Scan, dan Copy sudah terbukti di printer asli (Ink Advantage 2335), dari laptop Windows dan dari MatePad 11.5 dengan HarmonyOS 4.2 (v0.2.0).
+Sudah terbukti di printer asli (Ink Advantage 2335), dari laptop Windows dan dari MatePad 11.5 dengan HarmonyOS 4.2: cetak PDF dan gambar, Scan, dan Copy (v0.2.0), lalu cetak dua sisi, tombol batal, Riwayat, dan "Buka dengan ValPrinter" (v0.3.0).
 
-Baru di v0.3.0 dan belum dicoba di printer asli: tampilan baru dengan Riwayat dan Pengaturan, cetak dua sisi dengan kertas dibalik manual, tombol batal, kertas foto 4R, dan "Buka dengan ValPrinter".
+Belum dicoba di printer asli: kertas foto 4R (v0.3.0), serta yang baru di v0.4.0, yaitu scan beberapa halaman menjadi satu PDF, alat putar, potong, dan perjelas, serta copy kartu ID.
 
 | Bagian | Windows | Android |
 | --- | --- | --- |
 | Status printer | Cari antrean HP di spooler dan scanner di WIA, tandai kalau offline, cek ulang tiap 5 detik | Daftar USB, dialog izin, buka otomatis saat printer dicolok |
 | Cetak | PDF, gambar, dan halaman uji: encoder PCL3 GUI lalu job langsung ke antrean printer | Sama, dikirim lewat `nusb` |
-| Scan | WIA 2.0 lewat driver scan HP: PDF, JPEG, atau PNG, disimpan ke Documents\ValPrinter | LEDM lewat USB: PDF, JPEG, atau PNG, disimpan ke Pictures/ValPrinter (gambar) atau Download/ValPrinter (PDF) |
+| Scan | WIA 2.0 lewat driver scan HP: satu atau banyak halaman menjadi PDF, JPEG, atau PNG, disimpan ke Documents\ValPrinter | LEDM lewat USB: sama, disimpan ke Pictures/ValPrinter (gambar) atau Download/ValPrinter (PDF) |
 | Buka dari app lain | Klik kanan file, **Buka dengan**, ValPrinter (dipasang oleh `setup.exe`, tidak mengubah program bawaan) | **Bagikan** atau **Buka dengan** dari WhatsApp, Files, atau Galeri |
 | Riwayat | 100 pekerjaan terakhir dan 20 file terakhir yang dicetak, disimpan di perangkat saja | Sama |
 | Copy | Scan WIA (BMP, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap ke antrean | Scan LEDM (JPEG, seukuran kertas), lalu dicetak ukuran asli dan dikirim bertahap lewat USB |
@@ -33,7 +33,11 @@ Kertas foto 4R dicetak sebagai kertas foto (jenis media 5) dengan margin 3 mm. H
 
 Resolusi mengikuti PPD HPLIP untuk printer ini: Hemat tinta 300 dpi, Normal dan Terbaik 600 dpi. Grayscale memakai tinta hitam saja.
 
-Scan di Android tidak butuh izin penyimpanan. Di Android 10 ke atas (termasuk HarmonyOS 4.2), file `ValPrinter-<tanggal>-<jam>` masuk ke Pictures/ValPrinter untuk JPEG dan PNG, dan ke Download/ValPrinter untuk PDF, jadi langsung terlihat di Galeri atau Files. Di Android 8 dan 9, file masuk ke folder app: Android/data/io.github.felicidad126.valprinter/files/Documents/ValPrinter. Resolusi dibulatkan ke resolusi terdekat yang dilaporkan scanner lewat ScanCaps. Jika scanner tidak melapor Idle (misalnya scan lain masih berjalan), app tidak membuat job dan menampilkan pesan "scanner sedang sibuk".
+Halaman hasil scan ditahan di memori sampai disimpan, jadi beberapa halaman bisa dikumpulkan dulu, diputar, dipotong, diperjelas, atau dihapus. PDF berisi semua halaman, sedangkan JPEG dan PNG menjadi satu file per halaman. Halaman yang tidak diubah masuk ke PDF atau JPEG persis seperti hasil scan, tanpa dikompres ulang. Nama file bisa diganti (bawaannya `ValPrinter-<tanggal>-<jam>`) dan tidak pernah menimpa file lain.
+
+Copy kartu ID men-scan kedua sisi satu per satu, lalu mencetaknya ukuran asli di satu lembar. Kartu diletakkan di sudut kanan depan kaca dengan sisi panjang sejajar tepi depan. Gambar kartu hanya ada di memori dan dihapus saat keluar dari tab Copy.
+
+Scan di Android tidak butuh izin penyimpanan. Di Android 10 ke atas (termasuk HarmonyOS 4.2), file masuk ke Pictures/ValPrinter untuk JPEG dan PNG, dan ke Download/ValPrinter untuk PDF, jadi langsung terlihat di Galeri atau Files. Di Android 8 dan 9, file masuk ke folder app: Android/data/io.github.felicidad126.valprinter/files/Documents/ValPrinter. Resolusi dibulatkan ke resolusi terdekat yang dilaporkan scanner lewat ScanCaps. Jika scanner tidak melapor Idle (misalnya scan lain masih berjalan), app tidak membuat job dan menampilkan pesan "scanner sedang sibuk".
 
 Di Windows, app selalu meminta BMP ke driver scan, satu-satunya format yang wajib didukung semua driver flatbed WIA, lalu membuat JPEG, PDF, atau PNG sendiri. Resolusi dan luas area disesuaikan dengan nilai yang dilaporkan driver. Jika scan gagal, pesannya menyebut langkah dan kode error; rinciannya ada di `%LOCALAPPDATA%\io.github.felicidad126.valprinter\logs`.
 

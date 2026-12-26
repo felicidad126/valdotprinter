@@ -26,7 +26,7 @@ impl<R: Runtime> UsbHost<R> {
     pub fn save_to_shared(
         &self,
         _file: &std::path::Path,
-        _extension: &str,
+        _name: &str,
         _mime_type: &str,
     ) -> Result<Saved> {
         Err(Error::Unsupported)

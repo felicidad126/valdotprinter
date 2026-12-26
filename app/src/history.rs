@@ -241,6 +241,7 @@ mod tests {
         let scan = ScanOutcome {
             path: r"C:\Documents\ValPrinter\x.pdf".into(),
             pages: 1,
+            files: 1,
             open: Some("x".into()),
         };
         let what = Record {

@@ -8,11 +8,14 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{Connection, PrinterStatus};
-use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
-use valprinter_core::scan_file;
+use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanFormat, ScanSettings};
+use valprinter_core::scan_file::jpeg;
 use valprinter_win::{PrintQueue, QueuedJob, RawJob, Scan, Scanner, ScannerSearch};
 
 use crate::jobs::{self, Control, Sheets};
+use crate::scans;
+
+use super::Saved;
 
 const NO_QUEUE: &str = "Antrean printer HP DeskJet 2300 tidak ditemukan. \
 Colok printer, tunggu Windows memasang driver, lalu coba lagi.";
@@ -66,17 +69,32 @@ pub fn print(
     send(&printing_queue()?, title, quality, count, control, sheets)
 }
 
-pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, String> {
+/// Scans one page.
+pub fn scan(_app: &AppHandle, settings: &ScanSettings) -> Result<scans::Scan, String> {
     let page = scan_page(settings)?;
-    let bytes = scan_file::encode_pixels(&page.pixels, page.dpi, settings.format)
-        .map_err(|e| e.to_string())?;
-    let path = new_scan_path(&scans_folder(app)?, settings.format.extension());
-    std::fs::write(&path, &bytes)
-        .map_err(|e| format!("gagal menyimpan {}: {e}", path.display()))?;
-    Ok(ScanOutcome {
-        path: path.display().to_string(),
-        pages: 1,
-        open: Some(path.display().to_string()),
+    Ok(scans::Scan {
+        jpeg: jpeg::encode(&page.pixels, page.dpi).map_err(|e| e.to_string())?,
+        dpi: page.dpi,
+    })
+}
+
+/// Saves the files of one scan into `Documents\ValPrinter`, never over another one.
+pub fn save_scans(
+    app: &AppHandle,
+    stem: &str,
+    format: ScanFormat,
+    files: &[Vec<u8>],
+) -> Result<Saved, String> {
+    let folder = scans_folder(app)?;
+    let paths = free_paths(&folder, stem, format.extension(), files.len());
+    for (path, bytes) in paths.iter().zip(files) {
+        std::fs::write(path, bytes)
+            .map_err(|e| format!("gagal menyimpan {}: {e}", path.display()))?;
+    }
+    let first = paths.first().ok_or("tidak ada yang disimpan")?;
+    Ok(Saved {
+        path: first.display().to_string(),
+        open: Some(first.display().to_string()),
     })
 }
 
@@ -302,21 +320,47 @@ fn scans_folder(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// `ValPrinter-<date>-<time>`, as on Android, and never the name of an existing file.
-fn new_scan_path(folder: &Path, extension: &str) -> PathBuf {
-    let name = format!("ValPrinter-{}", valprinter_win::local_stamp());
-    let mut path = folder.join(format!("{name}.{extension}"));
+/// Paths for `count` files called `stem`. If any of them is taken, all get another name, so
+/// the pages of one scan stay together.
+fn free_paths(folder: &Path, stem: &str, extension: &str, count: usize) -> Vec<PathBuf> {
+    let paths = |stem: &str| -> Vec<PathBuf> {
+        scans::file_names(stem, count)
+            .into_iter()
+            .map(|name| folder.join(format!("{name}.{extension}")))
+            .collect()
+    };
+    let mut free = paths(stem);
     let mut n = 2;
-    while path.exists() {
-        path = folder.join(format!("{name}-{n}.{extension}"));
+    while free.iter().any(|path| path.exists()) {
+        free = paths(&format!("{stem} ({n})"));
         n += 1;
     }
-    path
+    free
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_never_overwrites() {
+        let folder = std::env::temp_dir().join(format!("valprinter-names-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let names = |count| -> Vec<String> {
+            free_paths(&folder, "Nota", "jpg", count)
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(names(1), ["Nota.jpg"]);
+        std::fs::write(folder.join("Nota.jpg"), "").unwrap();
+        assert_eq!(names(1), ["Nota (2).jpg"]);
+        assert_eq!(names(2), ["Nota-1.jpg", "Nota-2.jpg"]);
+        // One of the two is taken: both move.
+        std::fs::write(folder.join("Nota-2.jpg"), "").unwrap();
+        assert_eq!(names(2), ["Nota (2)-1.jpg", "Nota (2)-2.jpg"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn open_with_hands_over_the_file() {

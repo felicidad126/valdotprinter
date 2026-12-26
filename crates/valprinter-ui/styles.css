@@ -797,9 +797,9 @@ dd {
 }
 
 .glass svg {
-  flex: 0 1 460px;
+  flex: 0 1 auto;
   min-height: 0;
-  max-width: 100%;
+  width: min(100%, 480px);
 }
 
 .glass p {
@@ -810,6 +810,246 @@ dd {
 
 .glass b {
   font-weight: 600;
+}
+
+/* The glass and the sheet that comes out of it, at the same scale. */
+.card-copy .glass {
+  flex: 325 1 0;
+  min-width: 0;
+  max-width: 440px;
+}
+
+.card-copy .sheet-side {
+  flex-grow: 210;
+  max-width: 284px;
+}
+
+.card-copy .glass svg {
+  flex: 0 1 auto;
+  width: 100%;
+}
+
+.arrow {
+  margin: 0 16px 40px;
+  color: var(--accent);
+}
+
+.arrow .icon {
+  width: 32px;
+  height: 32px;
+}
+
+.paper {
+  box-shadow: 0 6px 24px rgba(21, 23, 28, 0.16);
+}
+
+.modes {
+  flex: none;
+  width: 220px;
+}
+
+.steps {
+  display: grid;
+  gap: 12px;
+  padding: 0 0 14px 26px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.steps li {
+  font-weight: 500;
+}
+
+.steps li::marker {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.steps li.done::marker {
+  content: "✓  ";
+  color: var(--good);
+}
+
+.steps small {
+  font-weight: 400;
+}
+
+/* ---- Scanned pages ---- */
+
+.canvas.result {
+  align-items: stretch;
+  gap: 16px;
+}
+
+.pages {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.pages button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 84px;
+  padding: 0;
+  border: 1px solid #d3d0c6;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.pages button[aria-current] {
+  outline: 3px solid var(--accent);
+}
+
+.pages img {
+  max-width: 60px;
+  max-height: 82px;
+}
+
+.pages b {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  min-width: 20px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+}
+
+.pages .more {
+  align-content: center;
+  gap: 4px;
+  border: 2px dashed #8cc3d1;
+  background: #f3fafc;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pages .more:disabled {
+  border-color: var(--edge);
+  background: transparent;
+  color: var(--muted);
+}
+
+.editor {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+/* A turned page is wide, so the width can be what limits it. */
+.sheet.scan {
+  height: auto;
+  width: min(100%, calc((100dvh - 190px) * var(--shape)), calc(640px * var(--shape)));
+  touch-action: none;
+}
+
+.sheet.scan::after {
+  content: none;
+}
+
+.sheet.scan img {
+  user-select: none;
+}
+
+.shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.corners {
+  position: absolute;
+}
+
+.cut {
+  position: absolute;
+  border: 2px solid var(--accent);
+  box-shadow: 0 0 0 4000px rgba(236, 235, 230, 0.75);
+}
+
+.corner {
+  position: absolute;
+  left: -22px;
+  top: -22px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+
+.corner::before {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  background: #fff;
+}
+
+.corner.right {
+  left: auto;
+  right: -22px;
+  cursor: nesw-resize;
+}
+
+.corner.bottom {
+  top: auto;
+  bottom: -22px;
+  cursor: nesw-resize;
+}
+
+.corner.right.bottom {
+  cursor: nwse-resize;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tools button:hover {
+  background: var(--bg);
+}
+
+.tools button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 /* ---- History ---- */
@@ -1121,7 +1361,7 @@ td .bad {
 
   .glass svg {
     flex: none;
-    width: 170px;
+    width: 226px;
   }
 
   .panel {
@@ -1134,6 +1374,31 @@ td .bad {
 
   .canvas.settings {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .canvas.result {
+    flex-direction: column;
+  }
+
+  .pages {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+
+  .sheet.scan {
+    width: min(100%, calc(420px * var(--shape)));
+  }
+
+  .card-copy .glass {
+    max-width: 280px;
+  }
+
+  .card-copy .sheet-side {
+    max-width: 181px;
+  }
+
+  .arrow {
+    margin: 0 10px 40px;
   }
 
   .monthly {
@@ -1152,6 +1417,20 @@ td .bad {
 
 /* The table becomes a list. */
 @media (max-width: 640px) {
+  .tools {
+    flex-wrap: nowrap;
+  }
+
+  .tools button {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    width: 72px;
+    height: 52px;
+    padding: 0;
+    font-size: 12px;
+  }
+
   .history thead {
     display: none;
   }

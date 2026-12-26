@@ -3,16 +3,20 @@
 
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
+use valprinter_core::copy;
 use valprinter_core::device::PrinterStatus;
 use valprinter_core::job::{
-    AppInfo, CopySettings, FileInfo, FileSettings, History, JobOutcome, PrintSettings, Progress,
-    ScanOutcome, ScanSettings, Side, Task, parse_pages, sheet_sides,
+    AppInfo, CardSide, CopySettings, FileInfo, FileSettings, History, JobOutcome, PageChoice,
+    PageEdit, PrintSettings, Progress, ScanFormat, ScanOutcome, ScanSettings, ScannedPage, Side,
+    Task, parse_pages, sheet_sides,
 };
+use valprinter_core::media::MediaSize;
 
 use crate::files::{self, Files};
 use crate::history::{Record, Store};
 use crate::jobs::{self, Control};
 use crate::platform;
+use crate::scans::{self, Scans};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -197,19 +201,144 @@ pub async fn file_incoming(app: AppHandle) -> CmdResult<Option<FileInfo>> {
     .await
 }
 
+/// Scans one page and keeps it until it is saved.
 #[tauri::command]
-pub async fn scan(app: AppHandle, settings: ScanSettings) -> CmdResult<ScanOutcome> {
+pub async fn scan_page(app: AppHandle, settings: ScanSettings) -> CmdResult<ScannedPage> {
     settings.validate().map_err(|e| e.to_string())?;
+    reading_file(move || {
+        let scans = app.state::<Scans>();
+        scans.is_full()?;
+        let result = platform::scan(&app, &settings).and_then(|scan| scans.add(scan));
+        if let Err(err) = &result {
+            store(&app).scan(&scan_record(1), &Err(err.clone()));
+        }
+        result
+    })
+    .await
+}
+
+fn scan_record(pages: u32) -> Record<'static> {
+    Record {
+        task: Task::Scan,
+        name: "Scan",
+        planned: pages,
+        side: Side::All,
+        file: None,
+    }
+}
+
+#[tauri::command]
+pub async fn scan_preview(app: AppHandle, id: u32, edit: PageEdit) -> CmdResult<String> {
+    blocking(move || app.state::<Scans>().preview(id, &edit)).await
+}
+
+#[tauri::command]
+pub async fn scan_remove(app: AppHandle, id: u32) {
+    app.state::<Scans>().remove(id);
+}
+
+#[tauri::command]
+pub async fn scan_clear(app: AppHandle) {
+    app.state::<Scans>().clear();
+}
+
+/// Saves the chosen pages under `name`. They stay open, to save them another way too.
+#[tauri::command]
+pub async fn scan_save(
+    app: AppHandle,
+    pages: Vec<PageChoice>,
+    name: String,
+    format: ScanFormat,
+) -> CmdResult<ScanOutcome> {
+    reading_file(move || {
+        let count = pages.len() as u32;
+        let result = app
+            .state::<Scans>()
+            .files(&pages, format)
+            .and_then(|files| {
+                let stem = scans::file_stem(&name);
+                let saved = platform::save_scans(&app, &stem, format, &files)?;
+                Ok(ScanOutcome {
+                    path: saved.path,
+                    pages: count,
+                    files: files.len() as u32,
+                    open: saved.open,
+                })
+            });
+        store(&app).scan(&scan_record(count), &result);
+        result
+    })
+    .await
+}
+
+/// Hands the chosen pages to the print tab.
+#[tauri::command]
+pub async fn scan_print(
+    app: AppHandle,
+    pages: Vec<PageChoice>,
+    name: String,
+) -> CmdResult<FileInfo> {
+    reading_file(move || {
+        let mut files = app.state::<Scans>().files(&pages, ScanFormat::Pdf)?;
+        let name = format!("{}.pdf", scans::file_stem(&name));
+        app.state::<Files>().insert(name, files.swap_remove(0))
+    })
+    .await
+}
+
+/// Scans one side of an ID card and returns its picture.
+#[tauri::command]
+pub async fn card_scan(
+    app: AppHandle,
+    settings: CopySettings,
+    side: CardSide,
+) -> CmdResult<String> {
+    reading_file(move || {
+        let (mut scan, _) = copy::plan(&settings);
+        scan.media = MediaSize::Card;
+        let page = platform::scan(&app, &scan)?;
+        app.state::<Scans>().set_side(side, page)
+    })
+    .await
+}
+
+/// Turns one side of the card around and returns its new picture.
+#[tauri::command]
+pub async fn card_turn(app: AppHandle, side: CardSide) -> CmdResult<String> {
+    blocking(move || app.state::<Scans>().turn_side(side)).await
+}
+
+#[tauri::command]
+pub async fn card_clear(app: AppHandle) {
+    app.state::<Scans>().clear_card();
+}
+
+/// Prints both sides of the card on one sheet, once per copy.
+#[tauri::command]
+pub async fn card_copy(app: AppHandle, settings: CopySettings) -> CmdResult<JobOutcome> {
     blocking(move || {
-        let result = platform::scan(&app, &settings);
+        let (_, print) = copy::plan(&settings);
+        print.validate().map_err(|e| e.to_string())?;
+        let sheet = app.state::<Scans>().card_sheet(print.media)?;
+        let control = app.state::<Control>();
+        let count = u32::from(print.copies);
+        control.start(count);
+        let result = platform::print(
+            &app,
+            jobs::COPY,
+            print.quality,
+            count,
+            &control,
+            &|sheets, control, sink| jobs::copy(&print, &sheet, sheets, control, sink),
+        );
         let record = Record {
-            task: Task::Scan,
-            name: "Scan",
-            planned: 1,
+            task: Task::Copy,
+            name: "Kartu ID",
+            planned: count,
             side: Side::All,
             file: None,
         };
-        store(&app).scan(&record, &result);
+        store(&app).print(&record, &result);
         result
     })
     .await

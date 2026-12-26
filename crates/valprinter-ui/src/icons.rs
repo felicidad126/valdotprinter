@@ -16,6 +16,9 @@ pub enum Icon {
     Next,
     Plus,
     Minus,
+    Crop,
+    Clear,
+    Trash,
 }
 
 impl Icon {
@@ -50,6 +53,12 @@ impl Icon {
             Self::Next => &["M9 5l7 7l-7 7"],
             Self::Plus => &["M12 5v14M5 12h14"],
             Self::Minus => &["M5 12h14"],
+            Self::Crop => &["M7 2v13a2 2 0 0 0 2 2h13", "M2 7h13a2 2 0 0 1 2 2v13"],
+            Self::Clear => &[
+                "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8z",
+                "M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
+            ],
+            Self::Trash => &["M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13", "M10 11v5M14 11v5"],
         }
     }
 

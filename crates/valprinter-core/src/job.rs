@@ -77,6 +77,11 @@ impl PrintSettings {
                 Self::MAX_COPIES
             )));
         }
+        if self.media == MediaSize::Card {
+            return Err(Error::InvalidSettings(
+                "kartu bukan ukuran kertas untuk mencetak".into(),
+            ));
+        }
         Ok(())
     }
 }
@@ -300,12 +305,100 @@ pub struct Progress {
     pub total: u32,
 }
 
-/// Result of a scan: where the file was saved.
+/// The part of a page to keep, as shares of its width and height.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Crop {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Default for Crop {
+    /// All of it.
+    fn default() -> Self {
+        Self {
+            left: 0.0,
+            top: 0.0,
+            right: 1.0,
+            bottom: 1.0,
+        }
+    }
+}
+
+/// Changes to a scanned page. They are applied when it is saved; the scan stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageEdit {
+    /// Quarter turns clockwise.
+    pub turns: u8,
+    /// Of the page as turned.
+    pub crop: Crop,
+    /// White paper and darker print.
+    pub clear: bool,
+}
+
+impl PageEdit {
+    /// What a fresh scan of `media` needs to stand upright. The scanner's origin is the front
+    /// right corner of the glass and its lines run from the front to the back, so a card
+    /// with its long side along the front comes out with its top on the right.
+    pub fn for_scan(media: MediaSize) -> Self {
+        Self {
+            turns: if media == MediaSize::Card { 3 } else { 0 },
+            ..Self::default()
+        }
+    }
+
+    /// Another quarter turn clockwise. The cut keeps the same part of the page.
+    pub fn turn(&mut self) {
+        let Crop {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.crop;
+        self.turns = (self.turns + 1) % 4;
+        self.crop = Crop {
+            left: 1.0 - bottom,
+            top: left,
+            right: 1.0 - top,
+            bottom: right,
+        };
+    }
+}
+
+/// A page that was scanned but not saved yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScannedPage {
+    pub id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub dpi: u32,
+}
+
+/// Which scanned page to save, and how.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PageChoice {
+    pub id: u32,
+    pub edit: PageEdit,
+}
+
+/// The two sides of a card to copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardSide {
+    Front,
+    Back,
+}
+
+/// Result of saving scans: where they went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScanOutcome {
-    /// Where the user finds the file.
+    /// Where the user finds the file, or the first of them.
     pub path: String,
     pub pages: u32,
+    /// Images hold one page each, so several pages become several files.
+    pub files: u32,
     /// What opens it: the path on Windows, a content URI on Android.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
@@ -413,6 +506,15 @@ mod tests {
         assert_eq!(front(&three, 2), [Some(1), Some(3), Some(1), Some(3)]);
         assert_eq!(back(&three, 2), [Some(2), None, Some(2)]);
         assert_eq!(back(&[5], 3), []);
+    }
+
+    #[test]
+    fn a_card_is_no_paper() {
+        let settings = PrintSettings {
+            media: MediaSize::Card,
+            ..Default::default()
+        };
+        assert!(settings.validate().is_err());
     }
 
     #[test]

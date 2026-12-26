@@ -2,9 +2,12 @@
 
 use tauri::AppHandle;
 use valprinter_core::device::PrinterStatus;
-use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
+use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanFormat, ScanSettings};
 
 use crate::jobs::{Control, Sheets};
+use crate::scans;
+
+use super::Saved;
 
 const UNSUPPORTED: &str =
     "Fase 1 mendukung Windows dan Android. Device lain menyusul lewat Hub di Fase 2.";
@@ -30,7 +33,16 @@ pub fn print(
     Err(UNSUPPORTED.into())
 }
 
-pub fn scan(_app: &AppHandle, _settings: &ScanSettings) -> Result<ScanOutcome, String> {
+pub fn scan(_app: &AppHandle, _settings: &ScanSettings) -> Result<scans::Scan, String> {
+    Err(UNSUPPORTED.into())
+}
+
+pub fn save_scans(
+    _app: &AppHandle,
+    _stem: &str,
+    _format: ScanFormat,
+    _files: &[Vec<u8>],
+) -> Result<Saved, String> {
     Err(UNSUPPORTED.into())
 }
 

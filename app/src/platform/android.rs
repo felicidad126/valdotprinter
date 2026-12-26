@@ -2,17 +2,17 @@
 //! descriptor the USB plugin gets from UsbManager. Printing uses the printer class
 //! interface, scanning LEDM on HP's vendor interface, and copy one after the other.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use tauri::{AppHandle, Manager};
 use tauri_plugin_valprinter_usb::{UsbDevice, UsbHostExt};
 use valprinter_core::copy::{self, ScanImage};
 use valprinter_core::device::{self, Connection, PrinterStatus};
-use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanOutcome, ScanSettings};
-use valprinter_core::scan_file;
+use valprinter_core::job::{CopySettings, JobOutcome, PrintQuality, ScanFormat, ScanSettings};
 use valprinter_usb::Printer;
 
 use crate::jobs::{self, Control, Sheets};
+use crate::scans;
+
+use super::Saved;
 
 const DISPLAY_NAME: &str = "HP DeskJet 2300 series";
 
@@ -95,7 +95,8 @@ fn send(
     })
 }
 
-pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, String> {
+/// Scans one page.
+pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<scans::Scan, String> {
     let device = find_printer(app)?.ok_or("Printer belum tercolok")?;
     let usb = app.usb_host();
     let fd = usb
@@ -106,30 +107,38 @@ pub fn scan(app: &AppHandle, settings: &ScanSettings) -> Result<ScanOutcome, Str
         .and_then(|printer| printer.scan(settings).map_err(|e| e.to_string()));
     let _ = usb.close(&device.device_name);
     let page = scanned?;
+    Ok(scans::Scan {
+        jpeg: page.jpeg,
+        dpi: page.job.resolution,
+    })
+}
 
-    let bytes = scan_file::encode(&page.jpeg, page.job.resolution, settings.format)
-        .map_err(|e| e.to_string())?;
+/// Saves the files of one scan into shared storage. Android itself keeps names apart.
+pub fn save_scans(
+    app: &AppHandle,
+    stem: &str,
+    format: ScanFormat,
+    files: &[Vec<u8>],
+) -> Result<Saved, String> {
     // Written to the app's cache first; the plugin moves it to shared storage, where only
     // Android's MediaStore may write.
     let folder = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let temp = folder.join(format!("scan-{stamp}.{}", settings.format.extension()));
-    std::fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
-    let saved = usb
-        .save_to_shared(
-            &temp,
-            settings.format.extension(),
-            settings.format.mime_type(),
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(ScanOutcome {
-        path: saved.location,
-        pages: 1,
-        open: saved.uri,
-    })
+    let mut first = None;
+    for (name, bytes) in scans::file_names(stem, files.len()).iter().zip(files) {
+        let temp = folder.join(format!("scan.{}", format.extension()));
+        std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+        let file = format!("{name}.{}", format.extension());
+        let saved = app
+            .usb_host()
+            .save_to_shared(&temp, &file, format.mime_type())
+            .map_err(|e| e.to_string())?;
+        first.get_or_insert(Saved {
+            path: saved.location,
+            open: saved.uri,
+        });
+    }
+    first.ok_or_else(|| "tidak ada yang disimpan".into())
 }
 
 pub fn scan_folder(_app: &AppHandle) -> String {

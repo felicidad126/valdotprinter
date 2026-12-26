@@ -4,6 +4,7 @@
 //! printable area row by row for the PCL3 GUI encoder.
 
 use crate::job::{CopySettings, PrintQuality, PrintSettings, ScanFormat, ScanSettings};
+use crate::media::MediaSize;
 use crate::pcl3gui::PageLayout;
 use crate::scan_file::{Pixels, jpeg};
 use crate::{Error, Result};
@@ -72,6 +73,22 @@ impl ScanImage {
         Ok(image)
     }
 
+    /// Copies `other` in at (`left`, `top`), at its physical size.
+    fn paste(&mut self, other: &ScanImage, left: u32, top: u32) {
+        let size = |pixels: u32, dpi: u32| pixels * self.dpi_x / dpi;
+        let columns = size(other.width, other.dpi_x).min(self.width.saturating_sub(left));
+        let rows = size(other.height, other.dpi_y).min(self.height.saturating_sub(top));
+        for y in 0..rows {
+            let from = source(y, self.dpi_y, other.dpi_y) as usize * other.width as usize;
+            let to = (top + y) as usize * self.width as usize + left as usize;
+            for x in 0..columns {
+                let from = (from + source(x, self.dpi_x, other.dpi_x) as usize) * 3;
+                let to = (to + x as usize) * 3;
+                self.pixels[to..to + 3].copy_from_slice(&other.pixels[from..from + 3]);
+            }
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.width == 0 || self.height == 0 || self.dpi_x == 0 || self.dpi_y == 0 {
             return Err(Error::InvalidRaster(format!(
@@ -88,6 +105,28 @@ impl ScanImage {
         }
         Ok(())
     }
+}
+
+/// Both sides of a card, upright, on one sheet at their own size: in the middle across, the
+/// front 70 mm from the top and the back below it.
+pub fn card_sheet(front: &ScanImage, back: &ScanImage, media: MediaSize) -> Result<ScanImage> {
+    front.validate()?;
+    back.validate()?;
+    let dpi = front.dpi_x;
+    let (width, height) = media.pixels(dpi);
+    let mut sheet = ScanImage {
+        width,
+        height,
+        dpi_x: dpi,
+        dpi_y: dpi,
+        pixels: vec![0xFF; width as usize * height as usize * 3],
+    };
+    let px = |tenth_mm: u32| tenth_mm * dpi / 254;
+    // The card itself is 85.6 × 54 mm; the scan has 4 mm more to its right and above it.
+    let left = width.saturating_sub(px(856)) / 2;
+    sheet.paste(front, left, px(660));
+    sheet.paste(back, left, px(1460));
+    Ok(sheet)
 }
 
 /// A scan laid onto one printed page at its original size, as a copier does: the sheet's
@@ -153,7 +192,6 @@ fn source(at: u32, print_dpi: u32, scan_dpi: u32) -> u64 {
 mod tests {
     use super::*;
     use crate::job::ColorMode;
-    use crate::media::MediaSize;
 
     #[test]
     fn copy_keeps_media_and_colour() {
@@ -288,6 +326,38 @@ mod tests {
         assert_eq!(page.columns.iter().flatten().count(), 64 * 3 - 70);
 
         assert!(ScanImage::from_jpeg(b"\x89PNG", 300).is_err());
+    }
+
+    #[test]
+    fn both_sides_of_a_card_share_a_sheet() {
+        let side = |dpi: u32, color: [u8; 3]| {
+            let (height, width) = MediaSize::Card.pixels(dpi);
+            ScanImage {
+                width,
+                height,
+                dpi_x: dpi,
+                dpi_y: dpi,
+                pixels: color.repeat(width as usize * height as usize),
+            }
+        };
+        const RED: [u8; 3] = [255, 0, 0];
+        const BLUE: [u8; 3] = [0, 0, 255];
+        // The back was scanned at another resolution and still comes out at its size.
+        let sheet = card_sheet(&side(150, RED), &side(300, BLUE), MediaSize::A4).unwrap();
+        sheet.validate().unwrap();
+        assert_eq!((sheet.width, sheet.height, sheet.dpi_x), (1240, 1754, 150));
+        let at = |mm_x: f64, mm_y: f64| {
+            let px = |mm: f64| (mm / 25.4 * 150.0) as usize;
+            let i = (px(mm_y) * 1240 + px(mm_x)) * 3;
+            <[u8; 3]>::try_from(&sheet.pixels[i..i + 3]).unwrap()
+        };
+        // The 90 mm wide scan starts where a card in the middle does, 62.2 mm across.
+        assert_eq!([at(61.5, 80.0), at(63.0, 80.0)], [[255; 3], RED]);
+        assert_eq!([at(151.5, 80.0), at(153.0, 80.0)], [RED, [255; 3]]);
+        // Down: 58 mm of front from 66 mm on, and of back from 146 mm on.
+        let column = [65.0, 67.0, 123.0, 125.0, 145.0, 147.0, 203.0, 205.0].map(|y| at(105.0, y));
+        const W: [u8; 3] = [255; 3];
+        assert_eq!(column, [W, RED, RED, W, W, BLUE, BLUE, W]);
     }
 
     #[test]

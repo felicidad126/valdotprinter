@@ -27,9 +27,6 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.io.IOException
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @InvokeArg
 class DeviceArgs {
@@ -40,7 +37,8 @@ class DeviceArgs {
 class SaveArgs {
     /** A file Rust wrote in the app's cache; deleted once copied. */
     var path: String = ""
-    var extension: String = ""
+    /** File name with its ending. */
+    var name: String = ""
     var mimeType: String = ""
 }
 
@@ -228,16 +226,14 @@ class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
     fun saveToShared(invoke: Invoke) {
         val args = invoke.parseArgs(SaveArgs::class.java)
         val source = File(args.path)
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val name = "ValPrinter-$stamp.${args.extension}"
         try {
             val ret = JSObject()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val (location, uri) = saveWithMediaStore(source, name, args.mimeType)
+                val (location, uri) = saveWithMediaStore(source, args.name, args.mimeType)
                 ret.put("location", location)
                 ret.put("uri", uri.toString())
             } else {
-                ret.put("location", saveInAppFolder(source, name))
+                ret.put("location", saveInAppFolder(source, args.name))
             }
             invoke.resolve(ret)
         } catch (e: Exception) {
@@ -274,7 +270,8 @@ class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
             resolver.delete(uri, null, null)
             throw e
         }
-        return Pair("$folder/$name", uri)
+        // MediaStore adds a number when the name is taken.
+        return Pair("$folder/${displayName(uri)}", uri)
     }
 
     private fun saveInAppFolder(source: File, name: String): String {
@@ -282,8 +279,12 @@ class UsbHostPlugin(private val activity: Activity) : Plugin(activity) {
             ?: throw IOException("penyimpanan tidak tersedia")
         val folder = File(documents, "ValPrinter")
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("tidak bisa membuat $folder")
-        val target = File(folder, name)
-        source.copyTo(target, overwrite = true)
+        var target = File(folder, name)
+        var n = 1
+        while (target.exists()) {
+            target = File(folder, "${name.substringBeforeLast('.')} (${n++}).${name.substringAfterLast('.')}")
+        }
+        source.copyTo(target)
         return target.absolutePath
     }
 

@@ -114,7 +114,8 @@ impl PrintState {
         });
     }
 
-    fn open(
+    /// Shows `name` as soon as `opening` has it ready.
+    pub fn open(
         self,
         app: App,
         name: String,

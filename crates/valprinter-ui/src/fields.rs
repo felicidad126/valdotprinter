@@ -21,6 +21,10 @@ pub const QUALITIES: &[(PrintQuality, &str)] = &[
 pub fn sizes(all: &[MediaSize]) -> Vec<(MediaSize, String)> {
     all.iter()
         .map(|&media| {
+            // The card itself; its scan has some room around it.
+            if media == MediaSize::Card {
+                return (media, format!("{} · 85,6 × 54 mm", media.label()));
+            }
             let (width, height) = media.tenth_mm();
             let label = format!("{} · {} × {} mm", media.label(), width / 10, height / 10);
             (media, label)

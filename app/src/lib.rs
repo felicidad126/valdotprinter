@@ -5,6 +5,7 @@ mod files;
 mod history;
 mod jobs;
 mod platform;
+mod scans;
 
 #[cfg(windows)]
 use tauri::Manager;
@@ -56,6 +57,7 @@ pub fn run() {
     builder
         .manage(files::Files::default())
         .manage(jobs::Control::default())
+        .manage(scans::Scans::default())
         .invoke_handler(tauri::generate_handler![
             commands::printer_status,
             commands::request_usb_permission,
@@ -69,7 +71,16 @@ pub fn run() {
             commands::file_preview,
             commands::file_incoming,
             commands::print_file,
-            commands::scan,
+            commands::scan_page,
+            commands::scan_preview,
+            commands::scan_remove,
+            commands::scan_clear,
+            commands::scan_save,
+            commands::scan_print,
+            commands::card_scan,
+            commands::card_turn,
+            commands::card_clear,
+            commands::card_copy,
             commands::copy,
             commands::history,
             commands::history_clear,

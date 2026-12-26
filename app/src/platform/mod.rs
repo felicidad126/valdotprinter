@@ -14,3 +14,11 @@ pub use windows::*;
 mod other;
 #[cfg(not(any(windows, target_os = "android")))]
 pub use other::*;
+
+/// Where saved scans went.
+pub struct Saved {
+    /// The first file, as the user finds it.
+    pub path: String,
+    /// What opens it, see `ScanOutcome::open`.
+    pub open: Option<String>,
+}

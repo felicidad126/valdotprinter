@@ -1,57 +1,34 @@
-//! A one-page PDF around a JPEG, as scan apps save a page: the JPEG goes in unchanged
-//! (`/DCTDecode`, no re-encoding) and the page has the scanned area's physical size.
+//! A PDF around JPEGs, one a page, as scan apps save documents: the JPEGs go in unchanged
+//! (`/DCTDecode`, no re-encoding) and every page has the scanned area's physical size.
 
 use std::io::Write;
 
-use super::jpeg::Frame;
+use super::jpeg::{self, Frame};
 use crate::{Error, Result};
 
-/// PDF for `jpeg`, whose frame is `frame`, scanned at `dpi`.
-pub fn from_jpeg(jpeg: &[u8], frame: Frame, dpi: u32) -> Result<Vec<u8>> {
-    let color_space = match frame.components {
-        1 => "/DeviceGray",
-        3 => "/DeviceRGB",
-        n => {
-            return Err(Error::InvalidRaster(format!(
-                "JPEG hasil scan punya {n} komponen warna"
-            )));
-        }
-    };
-    if dpi == 0 {
-        return Err(Error::InvalidRaster("resolusi scan 0 dpi".into()));
-    }
-    // Page size in points (1/72 inch).
-    let points = |px: u16| f64::from(px) * 72.0 / f64::from(dpi);
-    let (w, h) = (points(frame.width), points(frame.height));
-
+/// PDF with a page for each JPEG, given with the resolution it was scanned at.
+pub fn from_jpegs(pages: &[(impl AsRef<[u8]>, u32)]) -> Result<Vec<u8>> {
     let mut pdf = Writer::default();
     pdf.out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
     pdf.object(b"<< /Type /Catalog /Pages 2 0 R >>");
-    pdf.object(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    // Each page takes three objects, from number 3 on: the page, its picture, its content.
+    let kids: String = (0..pages.len())
+        .map(|i| format!("{} 0 R ", 3 + 3 * i))
+        .collect();
     pdf.object(
         format!(
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] \
-/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>"
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.trim_end(),
+            pages.len()
         )
         .as_bytes(),
     );
-    pdf.stream(
-        &format!(
-            "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {color_space} \
-/BitsPerComponent 8 /Filter /DCTDecode /Length {} >>",
-            frame.width,
-            frame.height,
-            jpeg.len()
-        ),
-        jpeg,
-    );
-    let content = format!("q\n{w:.2} 0 0 {h:.2} 0 0 cm\n/Im0 Do\nQ\n");
-    pdf.stream(
-        &format!("<< /Length {} >>", content.len()),
-        content.as_bytes(),
-    );
+    for (at, (jpeg, dpi)) in pages.iter().enumerate() {
+        let jpeg = jpeg.as_ref();
+        pdf.page(3 + 3 * at, jpeg, jpeg::frame(jpeg)?, *dpi)?;
+    }
     pdf.object(b"<< /Producer (ValPrinter) >>");
-    Ok(pdf.finish(1, 6))
+    Ok(pdf.finish(1, 3 + 3 * pages.len()))
 }
 
 #[derive(Default)]
@@ -62,6 +39,46 @@ struct Writer {
 }
 
 impl Writer {
+    /// A page as object `number`, filled by `jpeg`.
+    fn page(&mut self, number: usize, jpeg: &[u8], frame: Frame, dpi: u32) -> Result<()> {
+        let color_space = match frame.components {
+            1 => "/DeviceGray",
+            3 => "/DeviceRGB",
+            n => {
+                return Err(Error::InvalidRaster(format!(
+                    "JPEG hasil scan punya {n} komponen warna"
+                )));
+            }
+        };
+        if dpi == 0 {
+            return Err(Error::InvalidRaster("resolusi scan 0 dpi".into()));
+        }
+        // Page size in points (1/72 inch).
+        let points = |px: u16| f64::from(px) * 72.0 / f64::from(dpi);
+        let (w, h) = (points(frame.width), points(frame.height));
+        let (picture, content) = (number + 1, number + 2);
+        self.object(
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {w:.2} {h:.2}] \
+/Resources << /XObject << /Im0 {picture} 0 R >> >> /Contents {content} 0 R >>"
+            )
+            .as_bytes(),
+        );
+        self.stream(
+            &format!(
+                "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {color_space} \
+/BitsPerComponent 8 /Filter /DCTDecode /Length {} >>",
+                frame.width,
+                frame.height,
+                jpeg.len()
+            ),
+            jpeg,
+        );
+        let draw = format!("q\n{w:.2} 0 0 {h:.2} 0 0 cm\n/Im0 Do\nQ\n");
+        self.stream(&format!("<< /Length {} >>", draw.len()), draw.as_bytes());
+        Ok(())
+    }
+
     fn object(&mut self, body: &[u8]) {
         self.begin();
         self.out.extend_from_slice(body);
@@ -99,11 +116,11 @@ impl Writer {
 
 #[cfg(test)]
 mod tests {
-    use super::super::jpeg::{self, tests::COLOR};
+    use super::super::jpeg::tests::{COLOR, GRAY};
     use super::*;
 
     fn pdf() -> Vec<u8> {
-        from_jpeg(COLOR, jpeg::frame(COLOR).unwrap(), 300).unwrap()
+        from_jpegs(&[(COLOR, 300)]).unwrap()
     }
 
     #[test]
@@ -123,6 +140,19 @@ mod tests {
             .position(|w| w == COLOR)
             .expect("JPEG bytes in the PDF");
         assert!(pdf[..start].ends_with(b"stream\n"));
+    }
+
+    #[test]
+    fn every_page_has_its_own_size_and_picture() {
+        let pdf = from_jpegs(&[(COLOR, 300), (GRAY, 150), (COLOR, 75)]).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("/Kids [3 0 R 6 0 R 9 0 R] /Count 3"));
+        for size in ["15.36 11.52", "30.72 23.04", "61.44 46.08"] {
+            assert!(text.contains(&format!("/MediaBox [0 0 {size}]")), "{size}");
+        }
+        assert!(text.contains("/Im0 7 0 R >> >> /Contents 8 0 R"));
+        assert_eq!(text.matches("/ColorSpace /DeviceGray").count(), 1);
+        assert!(text.contains("/Size 13 /Root 1 0 R /Info 12 0 R"));
     }
 
     #[test]
@@ -155,6 +185,6 @@ mod tests {
             height: 1,
             components: 4,
         };
-        assert!(from_jpeg(COLOR, frame, 300).is_err());
+        assert!(Writer::default().page(3, COLOR, frame, 300).is_err());
     }
 }

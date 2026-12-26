@@ -57,16 +57,6 @@ pub enum Error {
     Scanner(String),
 }
 
-/// Local date and time as `20261231-235959`, for file names.
-#[cfg(windows)]
-pub fn local_stamp() -> String {
-    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    format!(
-        "{:04}{:02}{:02}-{:02}{:02}{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
-}
-
 #[cfg(windows)]
 impl From<windows::core::Error> for Error {
     fn from(err: windows::core::Error) -> Self {

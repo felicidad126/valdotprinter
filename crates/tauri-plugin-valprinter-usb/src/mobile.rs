@@ -58,19 +58,19 @@ impl<R: Runtime> UsbHost<R> {
     }
 
     /// Moves `file` into shared storage (`Pictures/ValPrinter` for images,
-    /// `Download/ValPrinter` otherwise) under a name with the local date and time, and
+    /// `Download/ValPrinter` otherwise) as `name`, or as `name (1)` if that is taken, and
     /// returns where the user will find it. `file` is deleted either way.
     pub fn save_to_shared(
         &self,
         file: &std::path::Path,
-        extension: &str,
+        name: &str,
         mime_type: &str,
     ) -> Result<Saved> {
         Ok(self.0.run_mobile_plugin(
             "saveToShared",
             SaveArgs {
                 path: &file.to_string_lossy(),
-                extension,
+                name,
                 mime_type,
             },
         )?)

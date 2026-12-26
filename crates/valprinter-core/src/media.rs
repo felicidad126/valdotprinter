@@ -14,10 +14,21 @@ pub enum MediaSize {
     /// 4 × 6 in photo paper, sold as 4R.
     #[serde(rename = "photo_4r")]
     Photo4R,
+    /// An ID card on the glass. Only for scanning; no printer paper has this size.
+    Card,
 }
 
 impl MediaSize {
     pub const ALL: [MediaSize; 5] = [Self::A4, Self::F4, Self::Letter, Self::Legal, Self::Photo4R];
+    /// What can lie on the scanner's glass.
+    pub const SCANS: [MediaSize; 6] = [
+        Self::A4,
+        Self::F4,
+        Self::Letter,
+        Self::Legal,
+        Self::Photo4R,
+        Self::Card,
+    ];
     /// What fits an office copier's job: everything but photo paper.
     pub const DOCUMENTS: [MediaSize; 4] = [Self::A4, Self::F4, Self::Letter, Self::Legal];
 
@@ -29,6 +40,10 @@ impl MediaSize {
             Self::F4 => (2150, 3300),
             Self::Legal => (2159, 3556),
             Self::Photo4R => (1016, 1524),
+            // 54 × 85.6 mm, and some room for a card that does not lie exactly in the corner.
+            // Like every document it lies with its long side along the front of the glass, so
+            // the scanner sees it on its side: see `PageEdit::for_scan`.
+            Self::Card => (580, 900),
         }
     }
 
@@ -45,6 +60,7 @@ impl MediaSize {
             Self::F4 => "F4",
             Self::Legal => "Legal",
             Self::Photo4R => "Foto 4R",
+            Self::Card => "Kartu ID",
         }
     }
 }

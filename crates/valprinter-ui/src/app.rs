@@ -8,10 +8,11 @@ use leptos::task::spawn_local;
 use valprinter_core::device::{Connection, PrinterStatus};
 use valprinter_core::job::{AppInfo, History, JobOutcome, Progress, Task};
 
+use crate::copy::CopyPage;
 use crate::history::HistoryPage;
 use crate::icons::Icon;
 use crate::print::{PrintPage, PrintState};
-use crate::scan::{CopyPage, ScanPage};
+use crate::scan::{ScanPage, ScanState};
 use crate::settings::SettingsPage;
 use crate::tauri::{self, NoArgs};
 
@@ -62,6 +63,7 @@ pub struct App {
     pub history: RwSignal<History>,
     pub info: RwSignal<Option<AppInfo>>,
     pub print: PrintState,
+    pub scan: ScanState,
     checking: StoredValue<bool>,
 }
 
@@ -77,6 +79,7 @@ impl App {
             history: RwSignal::new(History::default()),
             info: RwSignal::new(None),
             print: PrintState::new(),
+            scan: ScanState::new(),
             checking: StoredValue::new(false),
         }
     }
@@ -139,21 +142,11 @@ impl App {
             PROGRESS_INTERVAL,
         );
         spawn_local(async move {
-            let mut notice = job.await;
+            let notice = job.await;
             if let Ok(poll) = poll {
                 poll.clear();
             }
             self.load_history().await;
-            if let Some(notice) = &mut notice
-                && notice.good
-                && task == Task::Scan
-            {
-                let newest = self
-                    .history
-                    .with_untracked(|h| h.entries.first().cloned())
-                    .filter(|entry| entry.open.is_some());
-                notice.open = newest.map(|entry| entry.id);
-            }
             self.notice.set(notice);
             self.running.set(None);
             // A file that came in from another app meanwhile.

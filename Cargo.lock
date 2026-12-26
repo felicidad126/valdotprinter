@@ -5207,7 +5207,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-valprinter-usb"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "tauri",
@@ -5748,7 +5748,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "log",
@@ -5769,7 +5769,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "jpeg-encoder",
  "log",
@@ -5782,7 +5782,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-document"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hayro",
  "image",
@@ -5792,7 +5792,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
@@ -5808,7 +5808,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-usb"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "nusb",
@@ -5818,7 +5818,7 @@ dependencies = [
 
 [[package]]
 name = "valprinter-win"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "log",
  "thiserror 2.0.21",

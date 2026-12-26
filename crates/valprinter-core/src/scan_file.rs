@@ -1,7 +1,8 @@
-//! Turns what a scanner sends into the file the user asked for: a JPEG, a one-page PDF
-//! around it, or a PNG. LEDM sends a JPEG ([`encode`]), WIA raw pixels ([`encode_pixels`]).
+//! Turns what a scanner sends into the file the user asked for: a JPEG, a PDF around it, or
+//! a PNG. LEDM sends a JPEG ([`encode`]), WIA raw pixels ([`encode_pixels`]).
 
 pub mod bmp;
+pub mod edit;
 pub mod jpeg;
 pub mod pdf;
 
@@ -46,7 +47,7 @@ pub fn encode(jpeg: &[u8], dpi: u32, format: ScanFormat) -> Result<Vec<u8>> {
     let jpeg = jpeg::normalize(jpeg)?;
     match format {
         ScanFormat::Jpeg => Ok(jpeg.into_owned()),
-        ScanFormat::Pdf => pdf::from_jpeg(&jpeg, jpeg::frame(&jpeg)?, dpi),
+        ScanFormat::Pdf => pdf::from_jpegs(&[(jpeg, dpi)]),
         ScanFormat::Png => png(&jpeg::decode(&jpeg)?, dpi),
     }
 }
@@ -56,10 +57,7 @@ pub fn encode_pixels(pixels: &Pixels, dpi: u32, format: ScanFormat) -> Result<Ve
     match format {
         ScanFormat::Png => png(pixels, dpi),
         ScanFormat::Jpeg => jpeg::encode(pixels, dpi),
-        ScanFormat::Pdf => {
-            let jpeg = jpeg::encode(pixels, dpi)?;
-            pdf::from_jpeg(&jpeg, jpeg::frame(&jpeg)?, dpi)
-        }
+        ScanFormat::Pdf => pdf::from_jpegs(&[(jpeg::encode(pixels, dpi)?, dpi)]),
     }
 }
 

@@ -94,7 +94,8 @@ impl PageLayout {
 /// PCL page size id and the sheet in hundredths of a point, from `hpcups.drv`.
 fn paper(media: MediaSize) -> (u32, u32, u32) {
     match media {
-        MediaSize::A4 => (26, 59544, 84168),
+        // `PrintSettings::validate` turns a card away; it is no paper size.
+        MediaSize::A4 | MediaSize::Card => (26, 59544, 84168),
         MediaSize::Letter => (2, 61200, 79200),
         MediaSize::Legal => (3, 61200, 100800),
         // The printer knows folio as 8.5 × 13 in (215.9 × 330.2 mm).

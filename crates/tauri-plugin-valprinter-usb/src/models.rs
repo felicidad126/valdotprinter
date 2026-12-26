@@ -39,7 +39,7 @@ pub(crate) struct OpenedFd {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SaveArgs<'a> {
     pub path: &'a str,
-    pub extension: &'a str,
+    pub name: &'a str,
     pub mime_type: &'a str,
 }
 
